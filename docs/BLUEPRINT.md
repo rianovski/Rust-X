@@ -167,23 +167,34 @@ rust-x/
 
 ---
 
-## 4. Roadmap: 1 bulan
+## 4. Roadmap: 1 bulan untuk semua fitur
 
-Target bulan pertama adalah **Rust-X MVP**: compiler `rxc` yang benar-benar mengompilasi program Rust-X ke binary native, dengan fitur pembeda utama sudah terlihat (ownership + borrow checking, syntax baru, error union). Sebagian besar kode dikerjakan AI agent; manusia memutuskan desain dan me-review.
+Target: **seluruh blueprint (bagian 2 dan 3) terimplementasi dalam 4 minggu** dalam bentuk prototype yang jalan end-to-end. Ini hanya mungkin dengan beberapa AI agent bekerja paralel di track terpisah, dengan antarmuka antar-crate yang dikunci di hari 1–2. Manusia memegang keputusan desain dan review harian.
 
-| Minggu | Target | Deliverable |
-|---|---|---|
-| **1. Frontend** | Workspace compiler, grammar subset, lexer, parser, name resolution | `rxc parse`, `rx-fmt` round-trip, snapshot test |
-| **2. Program pertama** | Type inference (tanpa trait), HIR → MIR, backend Cranelift | Fungsi, struct, enum, `if`/`while`/`match`, integer/bool/string jalan native |
-| **3. Ownership** | Move semantics, borrow checker dataflow (subset Polonius), region inference lokal | Kode use-after-move dan aliasing `&mut` ditolak dengan diagnostik jelas |
-| **4. Generics & polish** | Generic `[T]` + monomorphization, interface sederhana, error union `T ! E` dengan `?`, `core` mini, CLI `rxc build/run` | **MVP 0.1** + contoh program + benchmark sederhana |
+### Track paralel
 
-**Di luar MVP (setelah bulan 1):** effect system penuh, async/structured concurrency, comptime, LLVM backend, LSP, `xpm`, interop Rust. Urutannya mengikuti bagian 2 dan dikerjakan per sprint 1–2 minggu setelah MVP stabil.
+| Track | Crate | Minggu 1 | Minggu 2 | Minggu 3 | Minggu 4 |
+|---|---|---|---|---|---|
+| **A. Frontend** | `rx_lexer`, `rx_syntax`, `rx_resolve`, `rx_hir` | Grammar penuh, lexer, parser, CST | Name resolution, modul berbasis file, visibilitas | Syntax lanjutan: named/default args, `\|>`, interpolation | Error recovery, polishing diagnostik |
+| **B. Types** | `rx_infer`, `rx_effects` | Type inference dasar | Interface + trait solver, generics `[T]`, const generics | Effect system (`async`, `const`, `panic`, `alloc`), error union `A \| B` | Named impls, lattice specialization |
+| **C. Middle** | `rx_mir`, `rx_borrowck`, `rx_comptime` | Desain MIR | MIR build, move semantics | Borrow checker Polonius-style, region inference, partial borrows | Comptime (MIR interpreter) + reflection, `Rel[T]` |
+| **D. Backend** | `rx_codegen_clif`, `rx_codegen_llvm` | Cranelift: fungsi, integer | Cranelift lengkap, monomorphization | Backend LLVM | Polymorphization, benchmark vs Rust |
+| **E. Runtime & lib** | `library/core`, `alloc`, `std` | — | `core` (Option, Result, iterator) | `alloc`, `std` I/O, structured concurrency + executor async | `unsafe(...)` capabilities, FFI C |
+| **F. Tooling** | `rx-fmt`, `rx-lsp`, `xpm` | Formatter | LSP dasar (diagnostik, go-to-def) | `xpm` build/run/dependency | Bridge `extern "Rust"` + crates.io |
 
-Catatan realistis:
-- 1 bulan cukup untuk MVP yang jalan, bukan untuk seluruh blueprint. Cakupan MVP sengaja dibatasi supaya tiap minggu ada hasil yang bisa dijalankan.
-- Borrow checker di minggu 3 adalah versi subset. Soundness penuh butuh test suite besar, fuzzing (`cargo-fuzz`), dan differential testing terhadap rustc, yang dikerjakan terus setelah MVP.
-- Keputusan desain bahasa (bagian 2 dan 7) harus diputuskan cepat di minggu 1, karena itulah bottleneck sebenarnya.
+### Checkpoint mingguan
+
+- **Akhir minggu 1:** `rxc parse` + `rx-fmt` round-trip; interface antar-crate stabil.
+- **Akhir minggu 2:** program dengan struct, enum, generics jalan native via Cranelift.
+- **Akhir minggu 3:** borrow checker menolak kode berbahaya; async + effect jalan; LLVM menghasilkan binary.
+- **Akhir minggu 4:** **Rust-X 0.1**: semua fitur bagian 2 ada, LSP + `xpm` dipakai, interop Rust/C jalan.
+
+### Risiko dan aturan main
+
+- Semua fitur akan berstatus **prototype**, bukan production-ready. Soundness borrow checker, trait solver, dan effect system butuh test suite, fuzzing, dan differential testing terhadap rustc setelah bulan pertama.
+- Track B dan C saling bergantung; jika salah satu telat, fitur yang terkait dipindah ke minggu 5 daripada menahan track lain.
+- Keputusan desain (bagian 7) wajib final di hari 1–2. Perubahan desain setelah minggu 1 adalah risiko jadwal terbesar.
+- CI (fmt, clippy, test) wajib hijau setiap hari supaya integrasi antar-track tidak menumpuk.
 
 ---
 
