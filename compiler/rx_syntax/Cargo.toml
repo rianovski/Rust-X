@@ -1,0 +1,8 @@
+[package]
+name = "rx_syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rx_lexer = { path = "../rx_lexer" }

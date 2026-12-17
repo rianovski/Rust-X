@@ -1,0 +1,13 @@
+[package]
+name = "rxc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rxc"
+path = "src/main.rs"
+
+[dependencies]
+rx_lexer = { path = "../rx_lexer" }
+rx_syntax = { path = "../rx_syntax" }
