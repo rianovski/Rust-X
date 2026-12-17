@@ -167,25 +167,23 @@ rust-x/
 
 ---
 
-## 4. Roadmap (AI-accelerated)
+## 4. Roadmap: 1 bulan
 
-Asumsi: sebagian besar kode ditulis dengan bantuan AI agent, dan manusia fokus pada keputusan desain, review, dan spesifikasi. Yang membatasi kecepatan bukan lagi menulis kode, tetapi desain, soundness, dan testing.
+Target bulan pertama adalah **Rust-X MVP**: compiler `rxc` yang benar-benar mengompilasi program Rust-X ke binary native, dengan fitur pembeda utama sudah terlihat (ownership + borrow checking, syntax baru, error union). Sebagian besar kode dikerjakan AI agent; manusia memutuskan desain dan me-review.
 
-| Fase | Perkiraan | Target | Deliverable |
-|---|---|---|---|
-| **0. Fondasi** | Minggu 1–2 | Grammar subset, lexer, parser, CST | `rxc parse`, `rx-fmt` round-trip, snapshot test |
-| **1. Program pertama** | Minggu 3–6 | Name resolution, HIR, type inference dasar, MIR, Cranelift | Program aritmetika dan fungsi jalan native |
-| **2. Ownership** | Bulan 2–3 | Borrow checker dataflow, region inference | Kode berbahaya ditolak dengan diagnostik jelas |
-| **3. Traits & generics** | Bulan 3–5 | Trait solver, monomorphization, const generics | `core` dasar (Option, Result, iterator) |
-| **4. Effects, async, comptime** | Bulan 5–7 | Effect system, structured concurrency, MIR interpreter | Executor stdlib, `derive` via comptime |
-| **5. Tooling** | Paralel sejak fase 1 | LSP, `xpm`, formatter | Pengalaman IDE dasar |
-| **6. LLVM & optimisasi** | Bulan 6–9 | Backend LLVM, polymorphization | Benchmark vs Rust ±10% |
-| **7. Interop & alpha** | Bulan 9–12 | Bridge `extern "Rust"`, FFI C, stabilisasi | **v1.0-alpha** |
+| Minggu | Target | Deliverable |
+|---|---|---|
+| **1. Frontend** | Workspace compiler, grammar subset, lexer, parser, name resolution | `rxc parse`, `rx-fmt` round-trip, snapshot test |
+| **2. Program pertama** | Type inference (tanpa trait), HIR → MIR, backend Cranelift | Fungsi, struct, enum, `if`/`while`/`match`, integer/bool/string jalan native |
+| **3. Ownership** | Move semantics, borrow checker dataflow (subset Polonius), region inference lokal | Kode use-after-move dan aliasing `&mut` ditolak dengan diagnostik jelas |
+| **4. Generics & polish** | Generic `[T]` + monomorphization, interface sederhana, error union `T ! E` dengan `?`, `core` mini, CLI `rxc build/run` | **MVP 0.1** + contoh program + benchmark sederhana |
+
+**Di luar MVP (setelah bulan 1):** effect system penuh, async/structured concurrency, comptime, LLVM backend, LSP, `xpm`, interop Rust. Urutannya mengikuti bagian 2 dan dikerjakan per sprint 1–2 minggu setelah MVP stabil.
 
 Catatan realistis:
-- Bagian paling berisiko adalah soundness borrow checker dan trait solver. Kode yang ditulis AI di bagian ini wajib dilindungi test suite besar, fuzzing (`cargo-fuzz`), dan differential testing terhadap rustc untuk subset yang setara.
-- Keputusan desain bahasa (bagian 2 dan 7) tetap butuh waktu berpikir manusia, dan inilah bottleneck sebenarnya.
-- v1.0 stabil dengan ekosistem yang layak pakai tetap butuh waktu lebih lama dari alpha, karena bergantung pada pemakaian nyata.
+- 1 bulan cukup untuk MVP yang jalan, bukan untuk seluruh blueprint. Cakupan MVP sengaja dibatasi supaya tiap minggu ada hasil yang bisa dijalankan.
+- Borrow checker di minggu 3 adalah versi subset. Soundness penuh butuh test suite besar, fuzzing (`cargo-fuzz`), dan differential testing terhadap rustc, yang dikerjakan terus setelah MVP.
+- Keputusan desain bahasa (bagian 2 dan 7) harus diputuskan cepat di minggu 1, karena itulah bottleneck sebenarnya.
 
 ---
 
