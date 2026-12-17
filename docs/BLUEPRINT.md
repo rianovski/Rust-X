@@ -1,93 +1,120 @@
-# Rust-X: Technical Blueprint
+# Rust-X: Radical Rust Redesign
 
-> Status: draft v0.1 · Pendekatan: *radical Rust redesign* · Prioritas: semua aspek secara fundamental
-
-Dokumen ini adalah rancangan awal Rust-X: bahasa turunan Rust yang mempertahankan janji inti Rust (memory safety tanpa GC, zero-cost abstraction, performa setara C) tetapi mendesain ulang bagian-bagian yang paling sering dikeluhkan: kompleksitas lifetime, waktu kompilasi, async, macro, dan ergonomi umum.
-
----
-
-## 1. Visi dan prinsip desain
-
-**Visi:** bahasa sistem yang seaman Rust, secepat Rust saat runtime, tetapi jauh lebih cepat dikompilasi dan lebih mudah dipelajari.
-
-Prinsip, diurutkan berdasarkan prioritas saat terjadi konflik:
-
-1. **Safety by default.** Tidak ada undefined behavior di luar blok `unsafe`. Tidak bisa ditawar.
-2. **Predictable performance.** Tidak ada GC, tidak ada alokasi tersembunyi, biaya abstraksi terlihat dari kode.
-3. **Compile speed adalah fitur.** Setiap fitur bahasa dinilai dampaknya terhadap waktu kompilasi incremental.
-4. **Inference lokal, eksplisit di boundary.** Compiler boleh menebak di dalam fungsi; signature publik selalu eksplisit.
-5. **Satu cara yang jelas.** Kurangi fitur yang tumpang tindih (misalnya `macro_rules!` vs proc-macro).
-6. **Interop pertama kelas** dengan C dan Rust (lewat ABI dan crate bridge).
-
-**Non-goals:** kompatibilitas sumber 100% dengan Rust, dukungan GC opsional, runtime reflection penuh.
+> **Beyond Rust. Without compromising safety.**
+> A next-generation language for systems engineering, infrastructure, security, and high-performance computing.
+>
+> Status: blueprint v0.2 · Nama kerja sementara (bisa diganti identitas baru jika menjadi bahasa independen) · Sumber: design doc Rian, 17 Des 2026
 
 ---
 
-## 2. Redesign bahasa (per aspek)
+## 1. Visi dan engineering objectives
 
-### 2.1 Ownership dan borrowing
+Membangun bahasa systems programming generasi berikutnya yang mempertahankan jaminan memory safety Rust sambil memperbaiki secara fundamental performa, developer experience, concurrency, kompilasi, dan kapabilitas systems-level.
 
-| Rust saat ini | Rust-X |
+Rust-X **bukan** compiler yang mengubah syntax lalu meneruskan ke rustc. Rust-X punya frontend, type system, ownership model, intermediate representation, dan runtime sendiri. LLVM menjadi backend awal.
+
+| Area | Target |
 |---|---|
-| Lifetime eksplisit `'a` sering muncul di signature | **Region inference** berbasis Polonius-style dataflow; lifetime eksplisit hanya di struct yang menyimpan referensi dan di API publik yang ambigu |
-| Borrow checker berbasis lexical/NLL | Borrow checker berbasis **origin/loan dataflow** (model Polonius) sejak hari pertama |
-| Self-referential struct butuh `Pin` + unsafe | **Place-based borrows** dan tipe `Rel<T>` (relative pointer) untuk self-reference yang aman |
-| Two-phase borrow, reborrow implisit sulit dijelaskan | Aturan reborrow diformalkan dan didokumentasikan dalam spesifikasi |
+| Memory safety | Tidak ada use-after-free, dangling reference, atau data race di safe code |
+| Native performance | Eksekusi yang bisa diprediksi, zero-cost abstraction |
+| Compiler innovation | Incremental compilation cepat, optimisasi lanjutan |
+| Concurrency | Structured concurrency, paralelisme yang dicek statis |
+| Developer experience | Boilerplate lebih sedikit, diagnostik lebih baik, ownership lebih sederhana |
+| Security | Secure FFI, reproducible builds, dependency integrity |
 
-Tambahan:
-- **View types / partial borrows**: `fn update(&mut self{pos, vel})` meminjam sebagian field saja, menghapus kebutuhan memecah struct.
-- **Linear types opsional** (`#[must_consume]`) untuk resource yang wajib ditutup secara eksplisit.
+### Prinsip yang tidak bisa ditawar
 
-### 2.2 Type system
+1. Safe code harus memory-safe.
+2. Safe concurrent code harus data-race-free.
+3. Tidak ada mandatory garbage collector.
+4. Tidak ada hidden heap allocation.
+5. Abstraction tidak boleh menimbulkan biaya runtime yang tidak terduga.
+6. Compiler harus menolak program yang tidak bisa dibuktikan memenuhi aturan safety.
 
-- **Traits → "interfaces" dengan coherence yang lebih longgar**: orphan rule dilonggarkan lewat *named impls* (`impl Display for Vec<T> as MyDisplay`) yang dipilih eksplisit di lokasi pemakaian.
-- **Effect system ringan**: `async`, `const`, `unsafe`, `panic`, `alloc` sebagai effect. Satu fungsi bisa generik atas effect (`fn map<e: effect>(...)`), menghapus duplikasi seperti `Iterator` vs `AsyncIterator`.
-- **Const generics penuh** sejak awal (tipe apa pun yang `ConstEval`), termasuk ekspresi.
-- **Specialization** hanya dalam bentuk aman (*lattice specialization*), tanpa soundness hole.
-- **Sum types tetap `enum`**, ditambah *anonymous enums* `A | B` untuk error handling tanpa boilerplate.
-- **Tidak ada implicit `Deref` coercion bertingkat**; diganti method resolution yang eksplisit dan bisa diprediksi.
+Klarifikasi: memory safety, data-race freedom, dan kebenaran logika adalah tiga masalah berbeda. Rust-X tidak menjanjikan program bebas bug.
 
-### 2.3 Error handling
+### Engineering metrics
 
-- `Result<T, E>` dan `?` dipertahankan.
-- Error union anonim: `fn load() -> Config ! (IoError | ParseError)`.
-- `panic` menjadi effect: fungsi `nopanic` dicek compiler (berguna untuk kernel/embedded).
+Semua angka performa adalah **target riset**, bukan klaim. Pengukuran wajib memakai benchmark, compiler flags, dan workload yang sama, termasuk memory dan tail latency. Tidak boleh mengklaim menang dari microbenchmark saja.
 
-### 2.4 Concurrency dan async
+---
 
-- **Structured concurrency** sebagai model default: task anak tidak bisa hidup lebih lama dari scope induk, sehingga borrow lintas task jadi aman tanpa `'static`.
-- **Async tanpa `Pin` di permukaan**: future dikompilasi ke state machine dengan `Rel<T>` untuk self-reference.
-- **Runtime standar minimal** di stdlib (executor single-thread + multi-thread), tetap bisa diganti.
-- `Send`/`Sync` dipertahankan, ditambah capability `Local` untuk data per-thread.
+## 2. Fundamental language redesign
 
-### 2.5 Metaprogramming
+### 2.1 Ownership 2.0: Inferred Ownership System (IOS)
 
-- Hapus `macro_rules!` dan proc-macro terpisah; ganti dengan **comptime** (gaya Zig) yang berjalan di interpreter MIR compiler:
-  - `comptime fn derive_debug(t: Type) -> Items { ... }`
-  - Akses reflection tipe di compile time, aman dan deterministik (sandboxed, tanpa I/O kecuali diizinkan build manifest).
-- Hasil comptime di-cache dalam query system, jadi tidak merusak incremental build.
+Alasan terbesar redesign. Borrow checker **tidak dihapus**; model interaksinya diganti menjadi inference-driven.
 
-### 2.6 Modul, package, dan build
+IOS menggabungkan:
+- Ownership inference dan lifetime inference
+- Borrow permission tracking
+- Region-based lifetime analysis
+- Compile-time alias analysis
+- Pemilihan move/borrow otomatis jika tidak ambigu
 
-- **Satu file = satu modul**, tanpa `mod foo;` deklaratif; struktur folder adalah struktur modul.
-- Visibilitas: `pub`, `pub(pkg)`, privat. Hapus `pub(crate)` vs `pub(super)` yang membingungkan.
-- **Unit kompilasi = modul**, bukan crate, sehingga paralelisme dan incremental lebih halus.
-- Package manager `xpm` kompatibel dengan registry crates.io lewat bridge untuk crate Rust murni.
+**Aturan utama:** inference tidak boleh mengubah semantik program secara diam-diam. Jika ada lebih dari satu interpretasi valid dengan perilaku berbeda, compiler meminta developer menentukan intent.
 
-### 2.7 Syntax
+**Tiga permission internal** (konsep type system, tidak wajib ditulis developer): *own* (kepemilikan penuh, boleh move/drop), *read* (shared, read-only), *write* (unique, mutable). Dekat dengan permission-based type systems dan affine types.
 
-Perubahan kecil tapi berdampak:
-- Generic pakai `[]`: `Vec[T]`, menghapus turbofish `::<>`.
-- `let` immutable, `var` mutable (pengganti `let mut`).
-- String interpolation: `"halo {name}"`.
-- Named dan default arguments.
-- Pipeline operator `|>` untuk chaining fungsi bebas.
+Compiler membangun **ownership graph** lalu membuktikan secara statis: tidak ada dangling reference, use-after-free, invalid aliasing, double free, dan data race pada safe concurrent code.
 
-### 2.8 Unsafe dan FFI
+Spesifikasi lengkap: **RFC-001 Ownership Model** (`docs/rfcs/RFC-001-ownership.md`), lihat bagian 4.2.
 
-- `unsafe` dipecah jadi capability spesifik: `unsafe(raw_ptr)`, `unsafe(ffi)`, `unsafe(asm)`, sehingga audit lebih mudah.
-- Model memori formal (berbasis Tree Borrows) ditulis di spesifikasi sejak v0.
-- `extern "C"` dan `extern "Rust"` (bridge ke crate Rust lewat ABI stabil yang dihasilkan generator).
+### 2.2 Type System 2.0
+
+Pertahankan kekuatan Rust, kurangi kompleksitas trait resolution.
+- Generics + interface/trait system yang lebih sederhana
+- **Refinement types** (mis. `u32 where value > 0`) agar sebagian kondisi diverifikasi di compile time
+- **Effect system**: compiler tahu sebuah fungsi punya efek filesystem, I/O, dll. Berguna untuk security review dan reasoning program besar
+- Compile-time evaluation
+
+Syarat: inference harus tetap decidable dan compile time tidak boleh meledak. Higher-kinded types, effect polymorphism, dan dependent types **tidak** masuk versi pertama; tiap fitur dibuktikan terpisah.
+
+### 2.3 Memory Management 2.0: Unified Memory Model
+
+Tanpa mandatory GC, empat strategi alokasi:
+
+| Strategi | Kapan |
+|---|---|
+| Stack | Default untuk value kecil dengan lifetime lokal |
+| Region / arena | Object dengan lifecycle sama dikelola dalam satu region |
+| Heap | Explicit allocator, deterministic destruction |
+| Shared ownership | Reference counting / atomic ownership saat dibutuhkan |
+
+Region tidak otomatis menyelesaikan ownership: reference yang keluar dari region tetap harus dicegah, dan destructor/cleanup harus terjamin berjalan.
+
+### 2.4 Concurrency 2.0
+
+Concurrency sebagai fitur bahasa, bukan sekadar library:
+- Structured concurrency (`task group`: child task selesai atau dibatalkan saat scope berakhir)
+- Actor model untuk isolasi mutable state, message passing
+- Task isolation dan static data-race prevention
+- Async/await dengan dukungan compiler native
+- Low-level primitives (atomics, lock-free) tetap tersedia
+
+Safe concurrency adalah default, tetapi program tidak dipaksa memakai actor atau async runtime.
+
+### 2.5 Error Handling 2.0
+
+Algebraic error types tetap, ergonomi diperbaiki dengan `throws`:
+- `throws` **bukan** exception runtime yang tak terkontrol; compiler tahu error apa saja yang mungkin dan memaksa caller menanganinya
+- Typed errors, propagation, contextual diagnostics, tidak ada error yang tertelan diam-diam, error aggregation opsional
+
+### 2.6 Compiler Performance 2.0
+
+Parallel frontend analysis, query-based incremental compilation, fine-grained dependency tracking, cached type checking dan ownership analysis, incremental codegen, fast check mode, background compilation.
+
+### 2.7 Security 2.0 (pembeda utama)
+
+Security masuk ke compiler dan toolchain:
+- Unsafe boundary auditing
+- **Explicit capability permissions**: fungsi tanpa capability (mis. filesystem) tidak bisa mengakses resource itu lewat safe API
+- Dependency integrity verification, reproducible builds, compiler supply-chain attestation
+- Static security analysis, verifikasi kriptografis artifacts, secure FFI boundary
+
+### 2.8 Runtime dan ABI
+
+Tidak ada runtime besar yang wajib: freestanding mode, no-std equivalent, async/networking runtime dan scheduler opsional, C ABI interop, WASM, optimisasi per-target. Stable ABI lintas versi bukan target MVP.
 
 ---
 
@@ -96,182 +123,149 @@ Perubahan kecil tapi berdampak:
 ### 3.1 Pipeline
 
 ```
-source (.rx)
-  │  lexer (lossless, hand-written)
+Source (.rx)
   ▼
-CST (rowan-style, untuk IDE dan formatter)
-  │  lowering
+Frontend ............ Lexer · Parser · AST · Macro expansion
   ▼
-AST → name resolution → HIR
-  │  type inference (bidirectional + HM lokal), trait solving (next-gen solver)
+Semantic Engine ..... Name resolution · Type inference · Trait solving · Effect checking
   ▼
-THIR (typed HIR)
-  │  pattern lowering, effect checking
+Ownership & Safety .. Ownership inference · Region analysis · Alias analysis · Data-race verification
   ▼
-MIR (CFG, SSA-ish)
-  │  borrow check (Polonius dataflow), comptime eval (MIR interpreter)
-  │  optimisasi MIR (inlining, const prop, SROA)
-  │  monomorphization (dengan polymorphization untuk mengurangi bloat)
+HIR / TIR ........... Typed intermediate representation
   ▼
-Codegen backend
-  ├─ Cranelift  (default debug: cepat)
-  └─ LLVM       (release: optimal)
+Core IR ............. Explicit ownership · Explicit effects · Control flow
+  ▼
+Optimization ........ Inlining · Escape analysis · Devirtualization · Vectorization
+  ▼
+Backend ............. LLVM (awal) · Cranelift (dev builds, dievaluasi) · WASM · native (nanti)
 ```
 
-### 3.2 Prinsip arsitektur
+### 3.2 Core IR
 
-- **Query-based & demand-driven** (mirip `salsa`): semua tahap adalah query ter-memoize, mendukung incremental dan IDE dari satu engine.
-- **Satu frontend untuk compiler dan LSP**, tidak ada duplikasi seperti rustc vs rust-analyzer.
-- **Paralel sejak awal**: type checking per modul, codegen per *codegen unit*, berjalan di thread pool.
-- **Error recovery agresif**: parser dan type checker tetap lanjut setelah error, untuk diagnostik yang lengkap.
-- **Diagnostik sebagai data** (JSON + rendering terminal), dengan auto-fix yang bisa diterapkan IDE.
+Backend tidak boleh menerima AST. Core IR wajib punya: explicit value ownership, explicit resource destruction, explicit control flow, typed memory operations, aliasing rules yang terdefinisi, effect boundaries yang terdefinisi, dan operasi async/task yang eksplisit. Backend tidak perlu menebak ownership dari source.
 
-### 3.3 Struktur repository (target)
+### 3.3 Query engine
+
+Demand-driven: setiap hasil query disimpan berdasarkan fingerprint input, sehingga perubahan satu fungsi tidak memicu ulang seluruh pipeline. Untuk MVP, evaluasi **Salsa**; buat engine sendiri hanya jika profiling menunjukkan kebutuhan.
+
+### 3.4 Teknologi
+
+| Komponen | Pilihan |
+|---|---|
+| Bahasa compiler | Rust (bootstrap), target akhir self-hosting |
+| Backend awal | LLVM |
+| Backend dev cepat | Cranelift (setelah LLVM, diuji terhadap workload nyata) |
+| Target portabel | WebAssembly |
+| Parser | Handwritten recursive descent + Pratt parser untuk precedence |
+| Formal model | Lean (atau Coq) |
+
+### 3.5 Struktur repository
 
 ```
 rust-x/
 ├─ compiler/
-│  ├─ rx_lexer/        # tokenizer lossless
-│  ├─ rx_syntax/       # CST + parser
-│  ├─ rx_ast/          # AST & lowering
-│  ├─ rx_resolve/      # name resolution
-│  ├─ rx_hir/          # HIR
-│  ├─ rx_infer/        # type inference + trait solver
-│  ├─ rx_effects/      # effect checking
-│  ├─ rx_mir/          # MIR build + optimisasi
-│  ├─ rx_borrowck/     # borrow checker
-│  ├─ rx_comptime/     # MIR interpreter untuk comptime
-│  ├─ rx_codegen_clif/ # backend Cranelift
-│  ├─ rx_codegen_llvm/ # backend LLVM
-│  ├─ rx_query/        # query engine (salsa)
+│  ├─ rx_lexer/        ✓ sudah ada
+│  ├─ rx_syntax/       ✓ sudah ada (parser + CST)
+│  ├─ rx_ast/  rx_resolve/  rx_hir/
+│  ├─ rx_types/        type inference, interface solving, effects, refinement
+│  ├─ rx_ownership/    IOS: ownership graph, region inference, permissions
+│  ├─ rx_safety/       safety verifier (stage wajib sebelum codegen)
+│  ├─ rx_coreir/       Core IR + validator
+│  ├─ rx_opt/
+│  ├─ rx_codegen_llvm/ rx_codegen_clif/
+│  ├─ rx_query/        query engine
 │  ├─ rx_diagnostics/
-│  └─ rx_driver/       # binary `rxc`
-├─ tools/
-│  ├─ xpm/             # package manager
-│  ├─ rx-lsp/          # language server
-│  └─ rx-fmt/          # formatter
-├─ library/
-│  ├─ core/
-│  ├─ alloc/
-│  └─ std/
-├─ spec/               # spesifikasi bahasa formal
-├─ tests/ui/           # snapshot test diagnostik
-└─ docs/
+│  └─ rx_driver/       ✓ sudah ada (binary `rxc`)
+├─ runtime/            opsional, bukan dependency compiler
+├─ library/core|alloc|std
+├─ formal/             model Lean untuk ownership
+├─ spec/               language specification
+├─ tests/ positive/ negative/ differential/ fuzz/
+├─ bench/
+└─ docs/rfcs/
 ```
 
-### 3.4 Bootstrap
-
-1. **Stage 0:** compiler `rxc` ditulis dalam Rust (stable), memakai crate ekosistem: `logos`/hand-written lexer, `rowan`, `salsa`, `cranelift`, `inkwell`.
-2. **Stage 1:** `rxc` mampu mengompilasi `core` dan `std` Rust-X.
-3. **Stage 2 (opsional, jangka panjang):** self-hosting, `rxc` ditulis ulang dalam Rust-X.
+Aturan dependency: compiler tidak bergantung pada `std` Rust-X; runtime bukan dependency wajib compiler; `core` harus jalan di freestanding environment; backend memakai interface stabil; **safety verifier adalah stage wajib sebelum codegen**.
 
 ---
 
-## 4. Roadmap: 1 bulan untuk semua fitur
+## 4. Strategi implementasi
 
-Target: **seluruh blueprint (bagian 2 dan 3) terimplementasi dalam 4 minggu** dalam bentuk prototype yang jalan end-to-end. Ini hanya mungkin dengan beberapa AI agent bekerja paralel di track terpisah, dengan antarmuka antar-crate yang dikunci di hari 1–2. Manusia memegang keputusan desain dan review harian.
+### 4.1 Independent compiler, Rust-inspired (Approach B)
 
-### Track paralel
+Bukan fork rustc. Compiler baru ditulis dalam Rust, type system dan ownership engine sendiri, LLVM sebagai backend, algoritma rustc dipakai sebagai referensi riset (tanpa bergantung pada internal API rustc), compatibility layer dibangun bertahap.
 
-| Track | Crate | Minggu 1 | Minggu 2 | Minggu 3 | Minggu 4 |
-|---|---|---|---|---|---|
-| **A. Frontend** | `rx_lexer`, `rx_syntax`, `rx_resolve`, `rx_hir` | Grammar penuh, lexer, parser, CST | Name resolution, modul berbasis file, visibilitas | Syntax lanjutan: named/default args, `\|>`, interpolation | Error recovery, polishing diagnostik |
-| **B. Types** | `rx_infer`, `rx_effects` | Type inference dasar | Interface + trait solver, generics `[T]`, const generics | Effect system (`async`, `const`, `panic`, `alloc`), error union `A \| B` | Named impls, lattice specialization |
-| **C. Middle** | `rx_mir`, `rx_borrowck`, `rx_comptime` | Desain MIR | MIR build, move semantics | Borrow checker Polonius-style, region inference, partial borrows | Comptime (MIR interpreter) + reflection, `Rel[T]` |
-| **D. Backend** | `rx_codegen_clif`, `rx_codegen_llvm` | Cranelift: fungsi, integer | Cranelift lengkap, monomorphization | Backend LLVM | Polymorphization, benchmark vs Rust |
-| **E. Runtime & lib** | `library/core`, `alloc`, `std` | — | `core` (Option, Result, iterator) | `alloc`, `std` I/O, structured concurrency + executor async | `unsafe(...)` capabilities, FFI C |
-| **F. Tooling** | `rx-fmt`, `rx-lsp`, `xpm` | Formatter | LSP dasar (diagnostik, go-to-def) | `xpm` build/run/dependency | Bridge `extern "Rust"` + crates.io |
+### 4.2 Ownership engine adalah eksperimen pertama
 
-### Checkpoint mingguan
+Sebelum membangun banyak modul, buktikan dulu: **bisakah ownership system lebih ergonomis dari Rust tanpa menurunkan jaminan safety?** Prototype terpisah harus menangani branches, loops, closures, recursive types, partial moves, dan async suspension. Sebelum terbukti, jangan klaim bahasa ini memory-safe.
 
-- **Akhir minggu 1:** `rxc parse` + `rx-fmt` round-trip; interface antar-crate stabil.
-- **Akhir minggu 2:** program dengan struct, enum, generics jalan native via Cranelift.
-- **Akhir minggu 3:** borrow checker menolak kode berbahaya; async + effect jalan; LLVM menghasilkan binary.
-- **Akhir minggu 4:** **Rust-X 0.1**: semua fitur bagian 2 ada, LSP + `xpm` dipakai, interop Rust/C jalan.
+Langkah pertama: **RFC-001 Rust-X Ownership Model** dengan aturan matematis, algoritma inference, permission system, region analysis, dan test cases.
 
-### Risiko dan aturan main
+### 4.3 Formal verification
 
-- Semua fitur akan berstatus **prototype**, bukan production-ready. Soundness borrow checker, trait solver, dan effect system butuh test suite, fuzzing, dan differential testing terhadap rustc setelah bulan pertama.
-- Track B dan C saling bergantung; jika salah satu telat, fitur yang terkait dipindah ke minggu 5 daripada menahan track lain.
-- Keputusan desain (bagian 7) wajib final di hari 1–2. Perubahan desain setelah minggu 1 adalah risiko jadwal terbesar.
-- CI (fmt, clippy, test) wajib hijau setiap hari supaya integrasi antar-track tidak menumpuk.
+Model matematis sebelum optimisasi: operational semantics, ownership transition rules, region constraints, aliasing invariants, soundness theorem untuk safe subset (Lean/Coq). Model yang terbukti belum berarti compiler benar; hubungkan lewat translation validation atau verified components secara bertahap.
+
+### 4.4 Validasi dan testing
+
+Tiga lapisan: frontend validation, IR validation (optimisasi tidak mengubah observable semantics), backend validation. Unsafe operations butuh memory model yang jelas, bukan sekadar asumsi LLVM.
+
+Setiap fitur lewat: parser, type-system, ownership, safety verification, IR validation, backend correctness, runtime, dan regression tests. Tiga jenis wajib: **positive** (program valid diterima), **negative** (program tidak aman ditolak), **differential**. Untuk memory safety ditambah property-based testing, fuzzing, dan pembuktian soundness.
 
 ---
 
-## 5. Strategi implementasi
+## 5. Roadmap: 1 bulan (keputusan Rian)
 
-### 5.1 Fork vs bahasa baru di atas fondasi Rust
+Tujuh fase design doc dipadatkan ke 4 minggu dengan beberapa AI agent paralel. Urutan mengikuti saran doc: **ownership model dulu, bukan syntax**. Status semua hasil bulan pertama adalah prototype.
 
-Ada dua jalur:
+| Minggu | Fase doc | Fokus | Deliverable |
+|---|---|---|---|
+| **1** | Phase 0 + mulai Phase 2 | RFC-001 Ownership Model, language spec v0.1, threat model, benchmark baseline Rust; model Lean untuk permission rules; prototype ownership graph + region inference + constraint solver | RFC-001, `spec/`, `formal/`, prototype `rx_ownership` + test positive/negative |
+| **2** | Phase 1 + Phase 2 | AST, HIR, name resolution, type checker dasar; integrasi IOS (move, drop, alias analysis); safety verifier | `rxc check` menolak program tidak aman dengan diagnostik |
+| **3** | Phase 1 + 3 + 4 | Core IR + validator, LLVM codegen (fungsi, struct, memory ops); generics, interfaces, effects/capabilities, `throws`; structured concurrency + actor dasar | Executable native dari program Rust-X |
+| **4** | Phase 5 + 6 (sebagian) + validasi | Incremental via Salsa, Cranelift dev mode, FFI C, LSP dasar, package manager dasar; fuzzing, differential benchmarks, profiling; architecture freeze | **Rust-X 0.1 prototype** |
 
-- **Fork rustc langsung.** Kelebihan: semua fitur Rust langsung tersedia. Kekurangan: rustc sangat besar (jutaan baris), arsitekturnya sulit diubah secara radikal, dan merge upstream jadi beban terus-menerus.
-- **Compiler baru yang ditulis dalam Rust** dengan memakai ulang komponen ekosistem (salsa, rowan, cranelift, chalk/next-solver ideas, polonius).
+Di luar bulan pertama: refinement types penuh, self-hosting, security audits, debugger support, ecosystem compatibility, soundness proof lengkap.
 
-**Rekomendasi: jalur kedua.** Karena prioritasnya redesign radikal di semua aspek, fork rustc akan lebih banyak membongkar daripada membangun. Rust-X tetap "keluarga Rust" lewat syntax, semantik ownership, dan interop, bukan lewat kode compiler yang sama.
+### Acceptance criteria
 
-### 5.2 Cara kerja harian
-
-- **Spec-first untuk fitur besar:** setiap fitur punya RFC singkat di `docs/rfcs/` sebelum diimplementasi.
-- **Test-driven:** snapshot test untuk parser dan diagnostik (`insta`), test program end-to-end di `tests/run/`.
-- **Vertical slice:** setiap fase menghasilkan compiler yang benar-benar jalan end-to-end, bukan tahap horizontal yang menggantung.
-- **CI sejak commit pertama:** `cargo fmt`, `clippy`, test, dan benchmark waktu kompilasi.
-
-### 5.3 Risiko utama dan mitigasi
-
-| Risiko | Mitigasi |
-|---|---|
-| Scope terlalu besar untuk tim kecil | Vertical slice; tunda fitur non-inti (specialization, linear types) ke setelah v1 |
-| Region inference terlalu "magis" dan sulit di-debug | Mode `--explain-borrows` yang menampilkan region hasil inferensi |
-| Effect system menambah kompleksitas kognitif | Effect default diinfer; hanya wajib ditulis di API publik |
-| Comptime memperlambat build | Sandbox + cache query + batas fuel per evaluasi |
-| Ekosistem kosong | Prioritaskan bridge ke crates.io (fase 9) dan FFI C |
-
-### 5.4 Langkah pertama yang konkret
-
-1. Ubah repo ini menjadi Cargo workspace dengan crate `rx_lexer`, `rx_syntax`, dan `rx_driver`.
-2. Tulis grammar awal (`spec/grammar.md`) untuk subset: fungsi, `let`/`var`, integer, `if`, `while`, `return`.
-3. Implementasi lexer lossless + parser ke CST, dengan snapshot test.
-4. `rxc parse file.rx` mencetak CST, `rx-fmt` mencetak ulang source secara identik (round-trip test).
+- Program aman yang valid dikompilasi menjadi executable native.
+- Suite negative test (use-after-free, dangling, double free, invalid aliasing, data race) ditolak 100%.
+- Safety verifier berjalan wajib sebelum codegen.
+- Benchmark terdokumentasi (dataset, hardware, flags).
+- Self-hosting **bukan** bukti keamanan, hanya bukti ekspresivitas.
 
 ---
 
-## 6. Contoh kode Rust-X (ilustratif)
+## 6. Risiko
 
-```rust
-// Generic pakai [], let/var, named args, interpolation
-struct Particle { pos: Vec2, vel: Vec2, mass: f32 }
-
-impl Particle {
-    // partial borrow: hanya pos & vel yang dipinjam mutable
-    fn step(&mut self{pos, vel}, dt: f32 = 0.016) {
-        self.pos += self.vel * dt
-    }
-}
-
-fn load(path: &str) -> Config ! (IoError | ParseError) {
-    let text = fs::read_to_string(path)?
-    Config::parse(text)?
-}
-
-async fn fetch_all(urls: &[Url]) -> Vec[Response] ! HttpError {
-    // structured concurrency: borrow `urls` aman tanpa 'static
-    scope |s| {
-        urls.iter().map(|u| s.spawn(http::get(u))).collect()
-    }.await
-}
-
-fn main() {
-    var particles = Vec[Particle]::new()
-    for p in &mut particles { p.step() }
-    println("jumlah partikel: {particles.len()}")
-}
-```
+- Makin banyak fitur type system, makin sulit inference tetap predictable. Fitur ditambahkan dan dibuktikan satu per satu.
+- Ownership inference adalah risiko teknis terbesar; jika prototype minggu 1–2 belum membuktikan soundness, roadmap menyesuaikan.
+- Jadwal 1 bulan menghasilkan prototype; production readiness butuh validasi lanjutan.
 
 ---
 
-## 7. Pertanyaan terbuka
+## 7. Benchmark strategy
 
-- Apakah semicolon tetap wajib, atau newline-terminated seperti contoh di atas?
-- Seberapa jauh kompatibilitas sumber dengan Rust (tool migrasi otomatis `rs2rx`?)
-- Lisensi: MIT/Apache-2.0 seperti Rust?
-- Ekstensi file: `.rx`?
+Pembanding: Rust stable, C++ modern, Zig, Go, Swift. Target: menyamai atau melampaui Rust secara konsisten pada kelas workload sasaran, bukan satu benchmark.
+
+Benchmark khusus **Artemis Insight**: 1 juta, 10 juta, dan 100 juta telemetry events; sustained ingestion; memory under pressure; backpressure; node failure; recovery dan replay. Semua dengan dataset, hardware, dan kondisi runtime yang terdokumentasi.
+
+---
+
+## 8. Tiga inovasi utama
+
+1. **Ownership inference tanpa mengorbankan soundness.**
+2. **Unified memory and concurrency model**: ownership, region, async, actor isolation, dan thread safety dalam satu analisis semantik.
+3. **Security-aware optimizing compiler**: compiler memahami capability, effect, memory boundary, dan dependency trust.
+
+---
+
+## 9. Pertanyaan terbuka
+
+- Contoh kode di design doc asli hilang saat disalin (blok "Rust:" / "Rust-X:" kosong). Syntax konkret untuk ownership, region, `task group`, actor, `throws`, dan capability akan ditulis di RFC.
+- Syntax yang sudah dipakai parser hari 1 (`let`/`var`, generic `Vec[T]`, tanpa semicolon, `.rx`) perlu dikonfirmasi atau diganti.
+- Lisensi: MIT OR Apache-2.0 (sementara di `Cargo.toml`).
+
+## 10. Referensi
+
+Rust Compiler Development Guide · Rust Compiler Overview · Rust Incremental Compilation · Polonius · LLVM Documentation · Cranelift · Lean · Miri.
