@@ -167,23 +167,25 @@ rust-x/
 
 ---
 
-## 4. Roadmap
+## 4. Roadmap (AI-accelerated)
 
-| Fase | Durasi perkiraan | Target | Deliverable |
+Asumsi: sebagian besar kode ditulis dengan bantuan AI agent, dan manusia fokus pada keputusan desain, review, dan spesifikasi. Yang membatasi kecepatan bukan lagi menulis kode, tetapi desain, soundness, dan testing.
+
+| Fase | Perkiraan | Target | Deliverable |
 |---|---|---|---|
-| **0. Fondasi** | 0–2 bulan | Spesifikasi syntax + lexer/parser | Grammar, CST, `rx-fmt` dasar, test harness |
-| **1. Frontend minimal** | 2–5 bulan | Name resolution, HIR, type inference sederhana (tanpa trait) | `rxc check` untuk program kecil |
-| **2. Codegen awal** | 5–7 bulan | MIR + Cranelift backend | "Hello, world" dan program aritmetika berjalan native |
-| **3. Ownership** | 7–11 bulan | Borrow checker dataflow, region inference | Program dengan referensi dan struct dicek aman |
-| **4. Traits & generics** | 11–15 bulan | Trait solver, monomorphization, const generics | `core` library dasar (Option, Result, iterator) |
-| **5. Effects & async** | 15–20 bulan | Effect system, structured concurrency, async | Executor stdlib, contoh server TCP |
-| **6. Comptime** | 18–22 bulan | MIR interpreter, reflection | `derive` standar ditulis dengan comptime |
-| **7. Tooling** | paralel sejak fase 1 | LSP, xpm, formatter | Pengalaman IDE dasar |
-| **8. LLVM & optimisasi** | 20–26 bulan | Backend LLVM, polymorphization | Benchmark vs Rust dalam ±10% |
-| **9. Interop Rust** | 24–30 bulan | Bridge `extern "Rust"`, xpm ↔ crates.io | Memakai crate Rust populer dari Rust-X |
-| **10. v1.0** | ~30–36 bulan | Stabilisasi spesifikasi | Rilis stabil, jaminan kompatibilitas |
+| **0. Fondasi** | Minggu 1–2 | Grammar subset, lexer, parser, CST | `rxc parse`, `rx-fmt` round-trip, snapshot test |
+| **1. Program pertama** | Minggu 3–6 | Name resolution, HIR, type inference dasar, MIR, Cranelift | Program aritmetika dan fungsi jalan native |
+| **2. Ownership** | Bulan 2–3 | Borrow checker dataflow, region inference | Kode berbahaya ditolak dengan diagnostik jelas |
+| **3. Traits & generics** | Bulan 3–5 | Trait solver, monomorphization, const generics | `core` dasar (Option, Result, iterator) |
+| **4. Effects, async, comptime** | Bulan 5–7 | Effect system, structured concurrency, MIR interpreter | Executor stdlib, `derive` via comptime |
+| **5. Tooling** | Paralel sejak fase 1 | LSP, `xpm`, formatter | Pengalaman IDE dasar |
+| **6. LLVM & optimisasi** | Bulan 6–9 | Backend LLVM, polymorphization | Benchmark vs Rust ±10% |
+| **7. Interop & alpha** | Bulan 9–12 | Bridge `extern "Rust"`, FFI C, stabilisasi | **v1.0-alpha** |
 
-Milestone yang bisa didemokan lebih awal: fase 2 (program pertama jalan) dan fase 3 (borrow checker yang menolak kode berbahaya).
+Catatan realistis:
+- Bagian paling berisiko adalah soundness borrow checker dan trait solver. Kode yang ditulis AI di bagian ini wajib dilindungi test suite besar, fuzzing (`cargo-fuzz`), dan differential testing terhadap rustc untuk subset yang setara.
+- Keputusan desain bahasa (bagian 2 dan 7) tetap butuh waktu berpikir manusia, dan inilah bottleneck sebenarnya.
+- v1.0 stabil dengan ekosistem yang layak pakai tetap butuh waktu lebih lama dari alpha, karena bergantung pada pemakaian nyata.
 
 ---
 
