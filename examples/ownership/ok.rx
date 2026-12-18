@@ -1,0 +1,23 @@
+// Program aman: semua diterima oleh ownership checker.
+fn show(v: Vec[i32]) {
+    println(v)
+}
+
+fn fill(v: Vec[i32]) {
+    v = make()
+}
+
+fn keep(v: Vec[i32]) -> Vec[i32] {
+    return v
+}
+
+fn main() {
+    var v = make()
+    fill(v)              // pinjam write otomatis
+    show(v)              // pinjam read otomatis
+    let r = read v
+    println(r)           // pemakaian terakhir r
+    v = make()           // boleh: pinjaman r sudah selesai
+    let saved = keep(v)  // v dipindah (own)
+    show(saved)
+}

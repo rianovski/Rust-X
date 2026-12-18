@@ -7,7 +7,8 @@ const USAGE: &str = "usage: rxc <command> <file.rx>
 commands:
   lex     print tokens
   parse   print the syntax tree and diagnostics
-  check   report syntax errors only";
+  check   report syntax and ownership errors
+  modes   print the inferred parameter modes (read / write / own)";
 
 fn line_col(src: &str, offset: usize) -> (usize, usize) {
     let before = &src[..offset.min(src.len())];
@@ -19,6 +20,14 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
         .unwrap_or(0)
         + 1;
     (line, col)
+}
+
+fn mode_word(m: rx_ownership::Mode) -> &'static str {
+    match m {
+        rx_ownership::Mode::Read => "read",
+        rx_ownership::Mode::Write => "write",
+        rx_ownership::Mode::Own => "own",
+    }
 }
 
 fn main() -> ExitCode {
@@ -47,7 +56,7 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "parse" | "check" => {
+        "parse" | "check" | "modes" => {
             let p = rx_syntax::parse(&src);
             if cmd == "parse" {
                 print!("{}", p.debug_tree());
@@ -56,7 +65,27 @@ fn main() -> ExitCode {
                 let (l, c) = line_col(&src, e.start);
                 eprintln!("{path}:{l}:{c}: error: {}", e.message);
             }
-            if p.errors.is_empty() {
+            if !p.errors.is_empty() {
+                return ExitCode::FAILURE;
+            }
+            if cmd == "parse" {
+                return ExitCode::SUCCESS;
+            }
+            let checked = rx_lower::check(&p);
+            if cmd == "modes" {
+                for (name, params) in &checked.signatures {
+                    let ps: Vec<String> = params
+                        .iter()
+                        .map(|(n, m)| format!("{} {n}", mode_word(*m)))
+                        .collect();
+                    println!("fn {name}({})", ps.join(", "));
+                }
+            }
+            for d in &checked.diagnostics {
+                let (l, c) = line_col(&src, d.offset);
+                eprintln!("{path}:{l}:{c}: error: {}", d.message);
+            }
+            if checked.diagnostics.is_empty() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE

@@ -35,6 +35,8 @@ pub enum NodeKind {
     FieldExpr,
     TryExpr,
     ParenExpr,
+    /// `read e`, `write e`, `own e`: explicit borrow / move marker.
+    PermExpr,
     Error,
 }
 
@@ -108,6 +110,7 @@ impl Parse {
 pub fn parse(src: &str) -> Parse {
     let tokens = tokenize(src);
     let mut p = Parser {
+        src: src.to_string(),
         tokens,
         pos: 0,
         stack: vec![],
@@ -125,6 +128,7 @@ pub fn parse(src: &str) -> Parse {
 }
 
 struct Parser {
+    src: String,
     tokens: Vec<Token>,
     pos: usize,
     stack: Vec<Node>,
@@ -230,6 +234,25 @@ impl Parser {
         self.current() == Some(k)
     }
 
+    /// True if the current token is the contextual keyword `read`, `write`
+    /// or `own` (an identifier) and the next non-trivia token can start an
+    /// operand name, e.g. `read x`, `own self.buf`. `read(x)` stays a call.
+    fn at_perm_word(&mut self) -> bool {
+        if !self.at(T::Ident) {
+            return false;
+        }
+        let t = self.tokens[self.pos];
+        let text = &self.src[t.start..t.end];
+        if !matches!(text, "read" | "write" | "own") {
+            return false;
+        }
+        let next = self.tokens[self.pos + 1..]
+            .iter()
+            .find(|t| !t.kind.is_trivia())
+            .map(|t| t.kind);
+        matches!(next, Some(T::Ident))
+    }
+
     fn at_eof(&mut self) -> bool {
         self.current().is_none()
     }
@@ -332,6 +355,9 @@ impl Parser {
             if p.expect(T::LParen) {
                 while !p.at(T::RParen) && !p.at_eof() {
                     p.start(NodeKind::Param);
+                    if p.at_perm_word() {
+                        p.bump(); // explicit mode
+                    }
                     p.expect(T::Ident);
                     p.expect(T::Colon);
                     p.ty();
@@ -380,6 +406,13 @@ impl Parser {
     }
 
     fn ty(&mut self) {
+        if self.at_perm_word() {
+            self.start(NodeKind::RefType);
+            self.bump();
+            self.ty();
+            self.finish();
+            return;
+        }
         match self.current() {
             Some(T::Amp) => {
                 self.start(NodeKind::RefType);
@@ -539,6 +572,13 @@ impl Parser {
     }
 
     fn atom_or_prefix(&mut self) {
+        if self.at_perm_word() {
+            self.start(NodeKind::PermExpr);
+            self.bump();
+            self.expr_bp(15);
+            self.finish();
+            return;
+        }
         match self.current() {
             Some(T::Int | T::Float | T::Str | T::True | T::False) => {
                 self.start(NodeKind::Literal);
@@ -669,6 +709,18 @@ fn main() {
         let p = parse("fn f() {\n  a +\n    b\n}");
         assert!(p.errors.is_empty());
         assert_eq!(p.debug_tree().matches("ExprStmt").count(), 1);
+    }
+
+    #[test]
+    fn permission_words() {
+        let src = "fn f(read a: Vec[i32], b: write Buf) -> read i32 {\n  let r = read a.x\n  consume(own b)\n  read(1)\n}";
+        let p = parse(src);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        let t = p.debug_tree();
+        assert_eq!(t.matches("PermExpr").count(), 2, "{t}");
+        assert_eq!(t.matches("RefType").count(), 2, "{t}");
+        // `read(1)` is an ordinary call
+        assert!(t.contains("CallExpr"), "{t}");
     }
 
     #[test]

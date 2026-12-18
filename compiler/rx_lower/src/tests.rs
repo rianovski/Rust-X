@@ -1,0 +1,237 @@
+use super::*;
+
+fn diags(src: &str) -> Vec<String> {
+    let p = rx_syntax::parse(src);
+    assert!(p.errors.is_empty(), "syntax errors: {:?}", p.errors);
+    check(&p)
+        .diagnostics
+        .into_iter()
+        .map(|d| d.message)
+        .collect()
+}
+
+fn sigs(src: &str) -> Vec<(String, Vec<(String, Mode)>)> {
+    check(&rx_syntax::parse(src)).signatures
+}
+
+fn assert_clean(src: &str) {
+    let d = diags(src);
+    assert!(d.is_empty(), "unexpected diagnostics: {d:#?}");
+}
+
+fn assert_diag(src: &str, needle: &str) {
+    let d = diags(src);
+    assert!(
+        d.iter().any(|m| m.contains(needle)),
+        "expected `{needle}` in {d:#?}"
+    );
+}
+
+const LIB: &str = r#"
+fn show(v: Vec[i32]) {
+    println(v)
+}
+
+fn fill(v: Vec[i32]) {
+    v = make()
+}
+
+fn consume(v: Vec[i32]) -> Vec[i32] {
+    let h = v
+    return h
+}
+"#;
+
+#[test]
+fn modes_are_inferred_from_bodies() {
+    let s = sigs(LIB);
+    let get = |n: &str| s.iter().find(|(f, _)| f == n).unwrap().1.clone();
+    assert_eq!(get("show"), vec![("v".to_string(), Mode::Read)]);
+    assert_eq!(get("fill"), vec![("v".to_string(), Mode::Write)]);
+    assert_eq!(get("consume"), vec![("v".to_string(), Mode::Own)]);
+}
+
+#[test]
+fn hello_example_is_clean() {
+    assert_clean(include_str!("../../../examples/hello.rx"));
+}
+
+#[test]
+fn reading_twice_is_fine() {
+    assert_clean(
+        "fn show(v: Vec[i32]) { println(v) }
+fn main() {
+    let v = make()
+    show(v)
+    show(v)
+}",
+    );
+}
+
+#[test]
+fn use_after_move_via_let() {
+    assert_diag(
+        "fn main() {
+    let v = make()
+    let w = v
+    println(v)
+}",
+        "use of moved value `v`",
+    );
+}
+
+#[test]
+fn use_after_explicit_own() {
+    assert_diag(
+        "fn main() {
+    let v = make()
+    take(own v)
+    println(v)
+}",
+        "use of moved value `v`",
+    );
+}
+
+#[test]
+fn use_after_move_into_own_param() {
+    assert_diag(
+        "fn keep(v: Vec[i32]) -> Vec[i32] { return v }
+fn main() {
+    let v = make()
+    keep(v)
+    println(v)
+}",
+        "use of moved value `v`",
+    );
+}
+
+#[test]
+fn copy_values_are_not_moved() {
+    assert_clean(
+        "fn main() {
+    let a = 1
+    let b = a
+    let c: i32 = a + b
+    println(a)
+}",
+    );
+}
+
+#[test]
+fn maybe_moved_after_if() {
+    assert_diag(
+        "fn main() {
+    let v = make()
+    if ready() {
+        let w = v
+    }
+    println(v)
+}",
+        "may have been moved",
+    );
+}
+
+#[test]
+fn reinit_after_move_is_fine() {
+    assert_clean(
+        "fn main() {
+    var v = make()
+    let w = v
+    v = make()
+    println(v)
+}",
+    );
+}
+
+#[test]
+fn write_while_read_borrow_is_live() {
+    assert_diag(
+        "fn main() {
+    var v = make()
+    let r = read v
+    v = make()
+    println(r)
+}",
+        "cannot use `v` here",
+    );
+}
+
+#[test]
+fn borrow_ends_after_last_use() {
+    assert_clean(
+        "fn main() {
+    var v = make()
+    let r = read v
+    println(r)
+    v = make()
+}",
+    );
+}
+
+#[test]
+fn two_write_borrows() {
+    assert_diag(
+        "fn main() {
+    var v = make()
+    let a = write v
+    let b = write v
+    use2(a, b)
+}",
+        "cannot use `v` here",
+    );
+}
+
+#[test]
+fn disjoint_field_borrows_are_fine() {
+    assert_clean(
+        "fn main() {
+    var p = make()
+    let a = write p.pos
+    let b = write p.vel
+    use2(a, b)
+}",
+    );
+}
+
+#[test]
+fn returning_reference_to_local() {
+    assert_diag(
+        "fn f() -> read Vec[i32] {
+    let v = make()
+    return read v
+}",
+        "returns a reference to local `v`",
+    );
+}
+
+#[test]
+fn returning_reference_to_param_is_fine() {
+    assert_clean(
+        "fn first(v: Vec[i32]) -> read Vec[i32] {
+    return read v
+}",
+    );
+}
+
+#[test]
+fn move_inside_loop() {
+    assert_diag(
+        "fn main() {
+    let v = make()
+    while running() {
+        let w = v
+    }
+}",
+        "moved",
+    );
+}
+
+#[test]
+fn explicit_mode_too_weak() {
+    assert_diag(
+        "fn f(read v: Vec[i32]) {
+    v = make()
+}",
+        "weaker mode",
+    );
+}

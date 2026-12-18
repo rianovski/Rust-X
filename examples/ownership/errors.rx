@@ -1,0 +1,30 @@
+// Program tidak aman: setiap fungsi berisi satu kesalahan ownership.
+fn keep(v: Vec[i32]) -> Vec[i32] {
+    return v
+}
+
+fn use_after_move() {
+    let v = make()
+    keep(v)
+    println(v)
+}
+
+fn write_while_borrowed() {
+    var v = make()
+    let r = read v
+    v = make()
+    println(r)
+}
+
+fn dangling() -> read Vec[i32] {
+    let v = make()
+    return read v
+}
+
+fn maybe_moved() {
+    let v = make()
+    if ready() {
+        keep(v)
+    }
+    println(v)
+}

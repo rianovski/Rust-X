@@ -7,6 +7,15 @@ name = "rx_lexer"
 version = "0.0.1"
 
 [[package]]
+name = "rx_lower"
+version = "0.0.1"
+dependencies = [
+ "rx_lexer",
+ "rx_ownership",
+ "rx_syntax",
+]
+
+[[package]]
 name = "rx_ownership"
 version = "0.0.1"
 
@@ -22,5 +31,7 @@ name = "rxc"
 version = "0.0.1"
 dependencies = [
  "rx_lexer",
+ "rx_lower",
+ "rx_ownership",
  "rx_syntax",
 ]
