@@ -3,5 +3,24 @@
 version = 4
 
 [[package]]
-name = "rust-x"
-version = "0.1.0"
+name = "rx_lexer"
+version = "0.0.1"
+
+[[package]]
+name = "rx_ownership"
+version = "0.0.1"
+
+[[package]]
+name = "rx_syntax"
+version = "0.0.1"
+dependencies = [
+ "rx_lexer",
+]
+
+[[package]]
+name = "rxc"
+version = "0.0.1"
+dependencies = [
+ "rx_lexer",
+ "rx_syntax",
+]
