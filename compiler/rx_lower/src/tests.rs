@@ -235,3 +235,90 @@ fn explicit_mode_too_weak() {
         "weaker mode",
     );
 }
+
+// ---- with type information (rx_types) ----
+
+const SHAPES: &str = "struct Point { x: i32, y: i32 }
+struct Named { name: Vec[i32], at: Point }
+fn make() -> Vec[i32] { return Vec::new() }
+";
+
+#[test]
+fn copy_fields_can_be_read_after_struct_is_used() {
+    assert_clean(&format!(
+        "{SHAPES}fn main() {{
+    let p = Point {{ x: 1, y: 2 }}
+    let a = p.x
+    let b = p.x
+    println(p)
+}}"
+    ));
+}
+
+#[test]
+fn moving_non_copy_field_is_a_partial_move() {
+    assert_diag(
+        &format!(
+            "{SHAPES}fn main() {{
+    let n = Named {{ name: make(), at: Point {{ x: 1, y: 2 }} }}
+    let taken = n.name
+    println(n)
+}}"
+        ),
+        "use of moved value `n`",
+    );
+}
+
+#[test]
+fn other_fields_usable_after_partial_move() {
+    assert_clean(&format!(
+        "{SHAPES}fn main() {{
+    let n = Named {{ name: make(), at: Point {{ x: 1, y: 2 }} }}
+    let taken = n.name
+    let x = n.at.x
+}}"
+    ));
+}
+
+#[test]
+fn struct_literal_moves_its_fields() {
+    assert_diag(
+        &format!(
+            "{SHAPES}fn main() {{
+    let v = make()
+    let n = Named {{ name: v, at: Point {{ x: 1, y: 2 }} }}
+    println(v)
+}}"
+        ),
+        "use of moved value `v`",
+    );
+}
+
+#[test]
+fn struct_values_move_but_copy_structs_do_not_exist_yet() {
+    // structs are never Copy for now: assigning moves
+    assert_diag(
+        &format!(
+            "{SHAPES}fn main() {{
+    let p = Point {{ x: 1, y: 2 }}
+    let q = p
+    println(p)
+}}"
+        ),
+        "use of moved value `p`",
+    );
+}
+
+#[test]
+fn typed_call_result_is_copy() {
+    assert_clean(
+        "fn len(v: Vec[i32]) -> usize { return 0 }
+fn make() -> Vec[i32] { return Vec::new() }
+fn main() {
+    let v = make()
+    let n = len(v)
+    let m = n
+    println(n)
+}",
+    );
+}

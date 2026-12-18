@@ -21,3 +21,11 @@ fn main() {
     let saved = keep(v)  // v dipindah (own)
     show(saved)
 }
+
+fn make() -> Vec[i32] {
+    return Vec::new()
+}
+
+fn ready() -> bool {
+    return true
+}

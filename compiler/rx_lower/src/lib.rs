@@ -1,12 +1,13 @@
 //! Lowering from the Rust-X CST to the ownership IR of `rx_ownership`, and
 //! user-facing ownership diagnostics.
 //!
-//! This is a prototype bridge until HIR and the type checker exist. Without
-//! types it uses these approximations (documented in RFC-001 status notes):
+//! Types come from `rx_types`: a local or field is `Copy` if its type is.
+//! Where the type checker does not know a type yet (`Unknown`), these
+//! approximations apply:
 //!
-//! - A local is `Copy` if it is annotated with a primitive type, or bound to a
-//!   literal / arithmetic expression / another `Copy` local.
-//! - Field accesses (`p.x`) are read, never moved.
+//! - A local of unknown type is `Copy` if it is bound to a literal /
+//!   arithmetic expression / another `Copy` local.
+//! - A field of unknown type is read, never moved.
 //! - Method calls (`v.push(1)`) only read their receiver.
 //! - Calls to unknown functions (e.g. `println`) only read their arguments.
 //! - A reference returned from a call carries no loans yet.
@@ -16,6 +17,7 @@ use rx_ownership::{
     analyze, Block, BorrowKind, ErrorKind, Function, Local, Mode, Place, Program, Stmt, Terminator,
 };
 use rx_syntax::{Element, Node, NodeKind as N, Parse};
+use rx_types::{Ty, Typed};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +35,13 @@ pub struct Checked {
 
 /// Lowers a parsed file and runs the ownership checker on it.
 pub fn check(parse: &Parse) -> Checked {
-    let lowered = lower(parse);
+    let typed = rx_types::check(parse);
+    check_typed(parse, &typed)
+}
+
+/// Like [`check`], with type information computed by the caller.
+pub fn check_typed(parse: &Parse, typed: &Typed) -> Checked {
+    let lowered = lower(parse, typed);
     let program = Program {
         fns: lowered.iter().map(|l| l.ir.clone()).collect(),
     };
@@ -153,6 +161,7 @@ struct LocalInfo {
     name: String,
     copy: bool,
     is_ref: bool,
+    ty: Ty,
 }
 
 struct FnSig {
@@ -202,6 +211,7 @@ enum Operand {
 
 struct Lowerer<'a> {
     src: &'a str,
+    typed: &'a Typed,
     sigs: &'a HashMap<String, FnSig>,
     fields: &'a mut Vec<String>,
     locals: Vec<LocalInfo>,
@@ -212,7 +222,7 @@ struct Lowerer<'a> {
     span: usize,
 }
 
-pub fn lower(parse: &Parse) -> Vec<LoweredFn> {
+pub fn lower(parse: &Parse, typed: &Typed) -> Vec<LoweredFn> {
     let src = parse.src.as_str();
     let fns: Vec<&Node> = child_nodes(&parse.root)
         .filter(|n| n.kind == N::FnItem)
@@ -236,9 +246,12 @@ pub fn lower(parse: &Parse) -> Vec<LoweredFn> {
                     .collect()
             })
             .unwrap_or_default();
-        let returns_copy = first_node(f, N::RetType)
-            .and_then(|r| child_nodes(r).find(|n| is_type(n)))
-            .is_none_or(|t| type_is_copy(t, src));
+        let returns_copy = match typed.fns.get(&name).map(|s| &s.ret) {
+            Some(Ty::Unknown) | None => first_node(f, N::RetType)
+                .and_then(|r| child_nodes(r).find(|n| is_type(n)))
+                .is_none_or(|t| type_is_copy(t, src)),
+            Some(t) => t.is_copy(),
+        };
         sigs.insert(
             name,
             FnSig {
@@ -251,13 +264,14 @@ pub fn lower(parse: &Parse) -> Vec<LoweredFn> {
 
     let mut fields = Vec::new();
     fns.iter()
-        .map(|f| lower_fn(f, src, &sigs, &mut fields))
+        .map(|f| lower_fn(f, src, typed, &sigs, &mut fields))
         .collect()
 }
 
 fn lower_fn(
     f: &Node,
     src: &str,
+    typed: &Typed,
     sigs: &HashMap<String, FnSig>,
     fields: &mut Vec<String>,
 ) -> LoweredFn {
@@ -267,6 +281,7 @@ fn lower_fn(
         .unwrap_or_default();
     let mut lw = Lowerer {
         src,
+        typed,
         sigs,
         fields,
         locals: vec![],
@@ -297,9 +312,19 @@ fn lower_fn(
                 [] => continue,
             };
             let ty = child_nodes(p).find(|n| is_type(n));
-            let copy = ty.is_some_and(|t| type_is_copy(t, src));
-            let is_ref = ty.is_some_and(|t| t.kind == N::RefType);
-            let local = lw.new_local(name_tok.text(src), copy, is_ref);
+            let tty = typed
+                .bindings
+                .get(&name_tok.start)
+                .cloned()
+                .unwrap_or(Ty::Unknown);
+            let (copy, is_ref) = match &tty {
+                Ty::Unknown => (
+                    ty.is_some_and(|t| type_is_copy(t, src)),
+                    ty.is_some_and(|t| t.kind == N::RefType),
+                ),
+                t => (t.is_copy(), matches!(t, Ty::Ref { .. })),
+            };
+            let local = lw.new_local(name_tok.text(src), copy, is_ref, tty);
             if !copy && !is_ref {
                 params.push((local, mode));
             }
@@ -330,12 +355,13 @@ fn lower_fn(
 }
 
 impl Lowerer<'_> {
-    fn new_local(&mut self, name: &str, copy: bool, is_ref: bool) -> Local {
+    fn new_local(&mut self, name: &str, copy: bool, is_ref: bool, ty: Ty) -> Local {
         let l = self.locals.len();
         self.locals.push(LocalInfo {
             name: name.to_string(),
             copy,
             is_ref,
+            ty,
         });
         self.scope.insert(name.to_string(), l);
         l
@@ -347,6 +373,7 @@ impl Lowerer<'_> {
             name: format!("<temp {l}>"),
             copy,
             is_ref,
+            ty: Ty::Unknown,
         });
         l
     }
@@ -401,10 +428,13 @@ impl Lowerer<'_> {
     }
 
     fn let_stmt(&mut self, s: &Node) {
-        let name = child_tokens(s)
-            .find(|t| t.kind == T::Ident)
-            .map(|t| self.text(t).to_string())
+        let name_tok = child_tokens(s).find(|t| t.kind == T::Ident).copied();
+        let name = name_tok
+            .map(|t| self.text(&t).to_string())
             .unwrap_or_default();
+        let tty = name_tok
+            .and_then(|t| self.typed.bindings.get(&t.start).cloned())
+            .unwrap_or(Ty::Unknown);
         let ty = child_nodes(s).find(|n| is_type(n));
         let init = child_nodes(s).find(|n| !is_type(n));
         let op = init.map(|e| self.expr(e));
@@ -415,10 +445,16 @@ impl Lowerer<'_> {
             Some(Operand::Ref(_)) => true,
             None => false,
         };
-        let is_ref =
-            matches!(op, Some(Operand::Ref(_))) || ty.is_some_and(|t| t.kind == N::RefType);
+        let op_is_ref = matches!(op, Some(Operand::Ref(_)));
+        let (copy, is_ref) = match &tty {
+            Ty::Unknown => (
+                ty_copy || op_copy,
+                op_is_ref || ty.is_some_and(|t| t.kind == N::RefType),
+            ),
+            t => (t.is_copy(), op_is_ref || matches!(t, Ty::Ref { .. })),
+        };
         self.span = start_offset(s);
-        let dst = self.new_local(&name, ty_copy || op_copy, is_ref);
+        let dst = self.new_local(&name, copy, is_ref, tty);
         if let Some(op) = op {
             self.move_into(op, dst);
         }
@@ -445,8 +481,19 @@ impl Lowerer<'_> {
     // ---- operand helpers ----
 
     fn place_is_copy(&self, p: &Place) -> bool {
-        // fields are treated as Copy until the type checker exists
-        !p.path.is_empty() || self.locals[p.local].copy
+        let mut ty = self.locals[p.local].ty.clone();
+        for f in &p.path {
+            let name = self.fields.get(*f as usize).cloned().unwrap_or_default();
+            ty = ty
+                .field(&self.typed.structs, &name)
+                .cloned()
+                .unwrap_or(Ty::Unknown);
+        }
+        match ty {
+            // unknown types: fields are read, locals use the syntactic guess
+            Ty::Unknown => !p.path.is_empty() || self.locals[p.local].copy,
+            t => t.is_copy(),
+        }
     }
 
     fn read(&mut self, op: Operand) {
@@ -591,6 +638,26 @@ impl Lowerer<'_> {
             }
             N::BinExpr => self.bin_expr(e),
             N::CallExpr => self.call(e),
+            N::StructLit => {
+                // every field value is moved into the new struct
+                for f in child_nodes(e).filter(|n| n.kind == N::StructLitField) {
+                    let op = match child_nodes(f).next() {
+                        Some(v) => self.expr(v),
+                        None => {
+                            // shorthand `Point { x }`
+                            let name = child_tokens(f).next().map(|t| self.text(t).to_string());
+                            match name.and_then(|n| self.scope.get(&n).copied()) {
+                                Some(l) if self.locals[l].is_ref => Operand::Ref(l),
+                                Some(l) => Operand::Place(Place::local(l)),
+                                None => Operand::Value { copy: true },
+                            }
+                        }
+                    };
+                    self.span = start_offset(f);
+                    self.consume(op);
+                }
+                Operand::Value { copy: false }
+            }
             N::Block => {
                 self.block(e);
                 Operand::Value { copy: true }

@@ -8,3 +8,4 @@ license.workspace = true
 rx_lexer = { path = "../rx_lexer" }
 rx_syntax = { path = "../rx_syntax" }
 rx_ownership = { path = "../rx_ownership" }
+rx_types = { path = "../rx_types" }

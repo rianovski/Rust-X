@@ -1,0 +1,33 @@
+// Program yang lolos type checker dan ownership checker.
+struct Point { x: i32, y: i32 }
+struct Particle { pos: Point, vel: Point, name: Vec[u8] }
+
+fn step(p: Particle, dt: i32) {
+    p.pos.x += p.vel.x * dt
+    p.pos.y += p.vel.y * dt
+}
+
+fn energy(p: read Particle) -> i32 {
+    return p.vel.x * p.vel.x + p.vel.y * p.vel.y
+}
+
+fn label() -> Vec[u8] {
+    return Vec::new()
+}
+
+fn main() {
+    var p = Particle {
+        pos: Point { x: 0, y: 0 },
+        vel: Point { x: 1, y: 2 },
+        name: label(),
+    }
+    var t = 0
+    while t < 10 {
+        step(p, 1)
+        t += 1
+    }
+    let e = energy(p)
+    if e > 4 && t == 10 {
+        println("energi: {e}")
+    }
+}
