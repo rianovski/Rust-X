@@ -158,6 +158,9 @@ pub struct Typed {
     /// Type of every binding (let or parameter), keyed by the byte offset of
     /// its name token.
     pub bindings: HashMap<usize, Ty>,
+    /// Resolved method calls: byte offset of the `CallExpr` → function name
+    /// (`Owner::method`). The receiver is passed as the first argument.
+    pub methods: HashMap<usize, String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -242,16 +245,25 @@ pub fn check(parse: &Parse) -> Typed {
         }
         c.out.structs.insert(name, StructDef { fields });
     }
-    // 3. function signatures
-    for it in items.iter().filter(|n| n.kind == N::FnItem) {
-        let Some(t) = name_token(it) else { continue };
-        let name = c.text(t).to_string();
-        let sig = c.signature(it);
-        c.out.fns.insert(name, sig);
+    // 3. function and method signatures
+    let decls = parse.fn_decls();
+    for d in &decls {
+        if let Some(owner) = &d.owner {
+            if !c.out.structs.contains_key(owner) {
+                c.error(
+                    start(d.node),
+                    format!("`impl` for unknown struct `{owner}`"),
+                );
+            }
+        }
+        let sig = c.signature(d.node, d.owner.as_deref());
+        if c.out.fns.insert(d.name.clone(), sig).is_some() {
+            c.error(start(d.node), format!("`{}` is defined twice", d.name));
+        }
     }
     // 4. bodies
-    for it in items.iter().filter(|n| n.kind == N::FnItem) {
-        c.fn_body(it);
+    for d in &decls {
+        c.fn_body(d.node, &d.name);
     }
     c.out.diagnostics.sort_by_key(|d| d.offset);
     c.out
@@ -314,10 +326,26 @@ impl Checker<'_> {
         }
     }
 
-    fn signature(&mut self, f: &Node) -> FnSig {
+    fn signature(&mut self, f: &Node, owner: Option<&str>) -> FnSig {
         let mut params = vec![];
         if let Some(pl) = first(f, N::ParamList) {
-            for p in nodes(pl).filter(|p| p.kind == N::Param) {
+            for (i, p) in nodes(pl).filter(|p| p.kind == N::Param).enumerate() {
+                if rx_syntax::is_self_param(p, self.src) {
+                    match owner {
+                        Some(o) if i == 0 => {
+                            params.push(("self".to_string(), Ty::Named(o.to_string(), vec![])));
+                        }
+                        _ => {
+                            self.error(
+                                start(p),
+                                "`self` is only allowed as the first parameter of a method"
+                                    .to_string(),
+                            );
+                            params.push(("self".to_string(), Ty::Unknown));
+                        }
+                    }
+                    continue;
+                }
                 let name = tokens(p)
                     .filter(|t| t.kind == T::Ident)
                     .last()
@@ -337,11 +365,8 @@ impl Checker<'_> {
         FnSig { params, ret }
     }
 
-    fn fn_body(&mut self, f: &Node) {
-        let name = name_token(f)
-            .map(|t| self.text(t).to_string())
-            .unwrap_or_default();
-        let Some(sig) = self.out.fns.get(&name).cloned() else {
+    fn fn_body(&mut self, f: &Node, name: &str) {
+        let Some(sig) = self.out.fns.get(name).cloned() else {
             return;
         };
         self.ret = sig.ret.clone();
@@ -632,14 +657,64 @@ impl Checker<'_> {
                 let name = tokens(callee).next().map(|t| self.text(t).to_string());
                 self.call_named(name.as_deref(), start(e), args)
             }
-            N::FieldExpr => {
-                // method call: receiver is checked, methods are not modelled yet
-                if let Some(recv) = nodes(callee).next() {
-                    self.expr(recv);
+            N::NameRef => {
+                // `Point::new(..)`: an associated function of a user struct.
+                // Other paths (`Vec::new()`) are standard library, not modelled yet.
+                let segs: Vec<String> = tokens(callee)
+                    .filter(|t| t.kind == T::Ident)
+                    .map(|t| self.text(t).to_string())
+                    .collect();
+                let path = segs.join("::");
+                if self.out.fns.contains_key(&path) {
+                    self.call_named(Some(&path), start(e), args)
+                } else if segs.len() == 2 && self.out.structs.contains_key(&segs[0]) {
+                    self.error(
+                        start(e),
+                        format!("no function `{}` on type `{}`", segs[1], segs[0]),
+                    );
+                    Ty::Unknown
+                } else {
+                    Ty::Unknown
                 }
-                Ty::Unknown
             }
-            // paths such as `Vec::new()`: standard library, not modelled yet
+            N::FieldExpr => {
+                let Some(recv) = nodes(callee).next() else {
+                    return Ty::Unknown;
+                };
+                let rt = self.expr(recv);
+                let mname = tokens(callee)
+                    .filter(|t| t.kind == T::Ident)
+                    .last()
+                    .map(|t| self.text(t).to_string())
+                    .unwrap_or_default();
+                let target = match &rt {
+                    Ty::Ref { inner, .. } => inner.as_ref().clone(),
+                    t => t.clone(),
+                };
+                let Ty::Named(owner, _) = &target else {
+                    return Ty::Unknown;
+                };
+                if !self.out.structs.contains_key(owner) {
+                    // standard library types: methods not modelled yet
+                    return Ty::Unknown;
+                }
+                let full = format!("{owner}::{mname}");
+                let Some(sig) = self.out.fns.get(&full).cloned() else {
+                    self.error(start(e), format!("no method `{mname}` on type `{owner}`"));
+                    return Ty::Unknown;
+                };
+                if sig.params.first().map(|p| p.0.as_str()) != Some("self") {
+                    self.error(
+                        start(e),
+                        format!("`{full}` has no `self` parameter; call it as `{full}(..)`"),
+                    );
+                    return Ty::Unknown;
+                }
+                self.out.methods.insert(start(e), full.clone());
+                let mut all = vec![(start(recv), target)];
+                all.extend(args);
+                self.call_named(Some(&full), start(e), all)
+            }
             _ => Ty::Unknown,
         }
     }

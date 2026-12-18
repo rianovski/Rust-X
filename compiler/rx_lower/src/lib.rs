@@ -66,6 +66,9 @@ pub fn check_typed(parse: &Parse, typed: &Typed) -> Checked {
             ErrorKind::ReturnsLocalReference => {
                 format!("returns a reference to local `{what}`, which is dropped at return")
             }
+            ErrorKind::AliasedArguments => format!(
+                "`{what}` is passed twice to the same call, and at least one parameter changes or takes it"
+            ),
             ErrorKind::ExplicitModeTooWeak => {
                 format!("parameter `{what}` is declared with a weaker mode than its body needs")
             }
@@ -224,24 +227,22 @@ struct Lowerer<'a> {
 
 pub fn lower(parse: &Parse, typed: &Typed) -> Vec<LoweredFn> {
     let src = parse.src.as_str();
-    let fns: Vec<&Node> = child_nodes(&parse.root)
-        .filter(|n| n.kind == N::FnItem)
-        .collect();
+    let decls = parse.fn_decls();
 
     let mut sigs = HashMap::new();
-    for (index, f) in fns.iter().enumerate() {
-        let name = child_tokens(f)
-            .find(|t| t.kind == T::Ident)
-            .map(|t| t.text(src).to_string())
-            .unwrap_or_default();
+    for (index, d) in decls.iter().enumerate() {
+        let (f, name) = (d.node, d.name.clone());
+        let typed_params = typed.fns.get(&name).map(|s| &s.params);
         let param_copy = first_node(f, N::ParamList)
             .map(|pl| {
                 child_nodes(pl)
                     .filter(|p| p.kind == N::Param)
-                    .map(|p| {
-                        child_nodes(p)
+                    .enumerate()
+                    .map(|(i, p)| match typed_params.and_then(|ps| ps.get(i)) {
+                        Some((_, t)) if *t != Ty::Unknown => t.is_copy(),
+                        _ => child_nodes(p)
                             .find(|n| is_type(n))
-                            .is_some_and(|t| type_is_copy(t, src))
+                            .is_some_and(|t| type_is_copy(t, src)),
                     })
                     .collect()
             })
@@ -263,22 +264,20 @@ pub fn lower(parse: &Parse, typed: &Typed) -> Vec<LoweredFn> {
     }
 
     let mut fields = Vec::new();
-    fns.iter()
-        .map(|f| lower_fn(f, src, typed, &sigs, &mut fields))
+    decls
+        .iter()
+        .map(|d| lower_fn(d.node, d.name.clone(), src, typed, &sigs, &mut fields))
         .collect()
 }
 
 fn lower_fn(
     f: &Node,
+    name: String,
     src: &str,
     typed: &Typed,
     sigs: &HashMap<String, FnSig>,
     fields: &mut Vec<String>,
 ) -> LoweredFn {
-    let name = child_tokens(f)
-        .find(|t| t.kind == T::Ident)
-        .map(|t| t.text(src).to_string())
-        .unwrap_or_default();
     let mut lw = Lowerer {
         src,
         typed,
@@ -758,8 +757,20 @@ impl Lowerer<'_> {
             .unwrap_or_default();
 
         match callee.kind {
+            N::FieldExpr if self.typed.methods.contains_key(&start_offset(e)) => {
+                // resolved method call: the receiver is the first argument,
+                // and its mode (read / write / own) comes from the method
+                let name = self.typed.methods[&start_offset(e)].clone();
+                let mut args = Vec::new();
+                if let Some(r) = child_nodes(callee).next() {
+                    args.push(self.expr(r));
+                }
+                args.extend(arg_nodes.iter().map(|a| self.expr(a)));
+                self.span = start_offset(e);
+                self.call_named(Some(&name), args)
+            }
             N::FieldExpr => {
-                // method call: the receiver is read (no types yet)
+                // unresolved method call (no type info): the receiver is read
                 let recv = child_nodes(callee).next().map(|r| self.expr(r));
                 let args: Vec<Operand> = arg_nodes.iter().map(|a| self.expr(a)).collect();
                 if let Some(r) = recv {
@@ -771,9 +782,11 @@ impl Lowerer<'_> {
                 Operand::Value { copy: false }
             }
             N::NameRef => {
-                let name = child_tokens(callee)
-                    .last()
-                    .map(|t| self.text(t).to_string());
+                let segs: Vec<&str> = child_tokens(callee)
+                    .filter(|t| t.kind == T::Ident)
+                    .map(|t| self.text(t))
+                    .collect();
+                let name = (!segs.is_empty()).then(|| segs.join("::"));
                 let args: Vec<Operand> = arg_nodes.iter().map(|a| self.expr(a)).collect();
                 self.span = start_offset(e);
                 self.call_named(name.as_deref(), args)

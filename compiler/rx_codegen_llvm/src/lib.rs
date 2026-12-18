@@ -43,6 +43,9 @@ fn ty(t: &CTy) -> String {
 fn fn_symbol(name: &str) -> String {
     if name == "main" {
         "@main".into()
+    } else if name.contains("::") {
+        // methods (`Counter::get`) need a quoted LLVM identifier
+        format!("@\"rx_{name}\"")
     } else {
         format!("@rx_{name}")
     }

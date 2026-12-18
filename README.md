@@ -29,6 +29,7 @@ cargo run -p rxc -- check examples/ownership/errors.rx  # contoh error ownership
 cargo run -p rxc -- check examples/types/errors.rx      # contoh error tipe
 cargo run -p rxc -- lex   examples/hello.rx   # cetak token
 cargo run -p rxc -- run examples/codegen/demo.rx        # kompilasi ke native lewat LLVM lalu jalankan (butuh clang)
+cargo run -p rxc -- run examples/codegen/methods.rx     # method + impl, mode `self` disimpulkan
 cargo run -p rxc -- build examples/hello.rx -o hello    # hasilkan executable
 cargo run -p rxc -- emit-llvm examples/hello.rx         # lihat LLVM IR
 ```

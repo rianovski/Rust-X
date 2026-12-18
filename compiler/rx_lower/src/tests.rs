@@ -322,3 +322,73 @@ fn main() {
 }",
     );
 }
+
+const COUNTER: &str = "struct Counter { n: i64, label: String }
+impl Counter {
+    fn new(label: String) -> Counter { return Counter { n: 0, label } }
+    fn get(self) -> i64 { return self.n }
+    fn bump(self) { self.n += 1 }
+    fn into_label(self) -> String { return self.label }
+}
+";
+
+#[test]
+fn method_receiver_modes_are_inferred() {
+    let s = sigs(COUNTER);
+    let get = |n: &str| s.iter().find(|(f, _)| f == n).unwrap().1.clone();
+    assert_eq!(get("Counter::get"), vec![("self".to_string(), Mode::Read)]);
+    assert_eq!(
+        get("Counter::bump"),
+        vec![("self".to_string(), Mode::Write)]
+    );
+    assert_eq!(
+        get("Counter::into_label"),
+        vec![("self".to_string(), Mode::Own)]
+    );
+}
+
+#[test]
+fn method_calls_follow_receiver_modes() {
+    assert_clean(&format!(
+        "{COUNTER}fn main() {{
+    var c = Counter::new(\"a\")
+    c.bump()
+    let n = c.get()
+    let l = c.into_label()
+}}"
+    ));
+    assert_diag(
+        &format!(
+            "{COUNTER}fn main() {{
+    var c = Counter::new(\"a\")
+    let l = c.into_label()
+    c.bump()
+}}"
+        ),
+        "moved",
+    );
+}
+
+#[test]
+fn same_place_cannot_be_passed_twice_for_writing() {
+    let lib = "struct P { a: i64 }
+fn both(x: P, y: P) { x.a += y.a }
+fn look(x: P, y: P) -> i64 { return x.a + y.a }
+";
+    assert_diag(
+        &format!("{lib}fn main() {{ var p = P {{ a: 1 }}\n both(p, p) }}"),
+        "passed twice",
+    );
+    // two reads of the same place are fine
+    assert_clean(&format!(
+        "{lib}fn main() {{ var p = P {{ a: 1 }}\n let n = look(p, p) }}"
+    ));
+    // a receiver aliasing an argument
+    assert_diag(
+        &format!(
+            "{COUNTER}fn take(c: Counter, d: Counter) {{ c.bump()\n let n = d.get() }}
+fn main() {{ var c = Counter::new(\"a\")\n take(c, c) }}"
+        ),
+        "passed twice",
+    );
+}

@@ -285,8 +285,8 @@ pub fn lower(parse: &Parse, typed: &Typed) -> Result<Module, Vec<Diagnostic>> {
         visit(n, typed, &mut done, &mut m.structs, &mut diags, 0);
     }
 
-    for f in nodes(&parse.root).filter(|n| n.kind == N::FnItem) {
-        match FnLowerer::lower(f, &parse.src, typed) {
+    for d in parse.fn_decls() {
+        match FnLowerer::lower(d.node, d.name, &parse.src, typed) {
             Ok(func) => m.funcs.push(func),
             Err(mut d) => diags.append(&mut d),
         }
@@ -359,11 +359,12 @@ enum Val {
 }
 
 impl<'a> FnLowerer<'a> {
-    fn lower(f: &Node, src: &'a str, typed: &'a Typed) -> Result<Func, Vec<Diagnostic>> {
-        let name = tokens(f)
-            .find(|t| t.kind == T::Ident)
-            .map(|t| t.text(src).to_string())
-            .unwrap_or_default();
+    fn lower(
+        f: &Node,
+        name: String,
+        src: &'a str,
+        typed: &'a Typed,
+    ) -> Result<Func, Vec<Diagnostic>> {
         let sig = typed.fns.get(&name).cloned();
         let mut lw = FnLowerer {
             src,
@@ -651,8 +652,8 @@ impl<'a> FnLowerer<'a> {
             }
             N::ParenExpr | N::PrefixExpr => self.peek_ty(kids.first()?),
             N::CallExpr => {
-                let name = tokens(kids.first()?).next()?;
-                let sig = self.typed.fns.get(self.text(name))?;
+                let name = self.callee_name(e)?;
+                let sig = self.typed.fns.get(&name)?;
                 cty(&sig.ret, self.typed)
             }
             N::BinExpr => match tokens(e).next()?.kind {
@@ -1026,25 +1027,46 @@ impl<'a> FnLowerer<'a> {
         Val::Op(Operand::Temp(dst), ty)
     }
 
+    /// The function a call resolves to: `f`, `Type::f`, or a method
+    /// resolved by the type checker. `None` for unresolved method calls.
+    fn callee_name(&self, e: &Node) -> Option<String> {
+        let callee = nodes(e).next()?;
+        match callee.kind {
+            N::FieldExpr => self.typed.methods.get(&start(e)).cloned(),
+            N::NameRef => {
+                let segs: Vec<&str> = tokens(callee)
+                    .filter(|t| t.kind == T::Ident)
+                    .map(|t| self.text(t))
+                    .collect();
+                (!segs.is_empty()).then(|| segs.join("::"))
+            }
+            _ => None,
+        }
+    }
+
     fn call(&mut self, e: &Node) -> Val {
         let kids: Vec<&Node> = nodes(e).collect();
         let off = start(e);
         let Some(callee) = kids.first() else {
             return Val::Unit;
         };
-        let arg_nodes: Vec<&Node> = kids
+        let mut arg_nodes: Vec<&Node> = kids
             .iter()
             .find(|n| n.kind == N::ArgList)
             .map(|a| nodes(a).collect())
             .unwrap_or_default();
-        let name = if callee.kind == N::NameRef
-            && tokens(callee).filter(|t| t.kind == T::Ident).count() == 1
-        {
-            tokens(callee).next().map(|t| self.text(t)).unwrap_or("")
-        } else {
-            self.unsupported(off, "method calls and paths".into());
+        let Some(name) = self.callee_name(e) else {
+            self.unsupported(off, "calls through this kind of expression".into());
             return Val::Unit;
         };
+        if callee.kind == N::FieldExpr {
+            // method call: the receiver is the first argument
+            match nodes(callee).next() {
+                Some(r) => arg_nodes.insert(0, r),
+                None => return Val::Unit,
+            }
+        }
+        let name = name.as_str();
 
         if name == "println" || name == "print" {
             return self.print(&arg_nodes, name == "println", off);

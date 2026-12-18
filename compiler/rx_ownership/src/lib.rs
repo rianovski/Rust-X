@@ -130,6 +130,9 @@ pub enum ErrorKind {
     DroppedWhileBorrowed,
     ReturnsLocalReference,
     ExplicitModeTooWeak,
+    /// The same place is passed twice to one call and at least one of the
+    /// parameters writes or takes it (`a.pay(a, 1)`).
+    AliasedArguments,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -545,6 +548,27 @@ fn check_function(modes: &[Vec<Mode>], f: &Function) -> Vec<OwnershipError> {
                                 loan.kind, loan.at.0, loan.at.1
                             ),
                         );
+                    }
+                }
+            }
+
+            // one call must not receive overlapping places unless all are read
+            if let Stmt::Call { callee, args } = s {
+                for i in 0..args.len() {
+                    for j in i + 1..args.len() {
+                        let (mi, mj) = (modes[*callee][i], modes[*callee][j]);
+                        if args[i].overlaps(&args[j]) && (mi != Mode::Read || mj != Mode::Read) {
+                            err(
+                                bi,
+                                si,
+                                ErrorKind::AliasedArguments,
+                                &args[j],
+                                format!(
+                                    "{} is passed as {mi:?} and {mj:?} to the same call",
+                                    args[j]
+                                ),
+                            );
+                        }
                     }
                 }
             }

@@ -164,3 +164,52 @@ fn copy_classification() {
 fn std_paths_are_unknown_not_errors() {
     assert_ok("fn make() -> Vec[i32] { return Vec::new() }");
 }
+
+const METHODS: &str = "struct Counter { n: i64 }
+impl Counter {
+    fn new(start: i64) -> Counter { return Counter { n: start } }
+    fn get(self) -> i64 { return self.n }
+    fn add(self, by: i64) { self.n += by }
+}
+";
+
+#[test]
+fn methods_and_associated_functions() {
+    let src = format!(
+        "{METHODS}fn main() {{
+    var c = Counter::new(1)
+    c.add(2)
+    let v: i64 = c.get()
+}}"
+    );
+    assert_ok(&src);
+    let p = rx_syntax::parse(&src);
+    let t = check(&p);
+    let mut m: Vec<&String> = t.methods.values().collect();
+    m.sort();
+    assert_eq!(m, ["Counter::add", "Counter::get"]);
+}
+
+#[test]
+fn method_errors() {
+    assert_err(
+        &format!("{METHODS}fn main() {{ let c = Counter::new(1)\n c.reset() }}"),
+        "no method `reset` on type `Counter`",
+    );
+    assert_err(
+        &format!("{METHODS}fn main() {{ let c = Counter::make() }}"),
+        "no function `make` on type `Counter`",
+    );
+    assert_err(
+        &format!("{METHODS}fn main() {{ let c = Counter::new(1)\n c.add(true) }}"),
+        "argument `by` of `Counter::add`",
+    );
+    assert_err(
+        &format!("{METHODS}fn main() {{ let c = Counter::new(1)\n let b: bool = c.get() }}"),
+        "expected `bool`",
+    );
+    assert_err(
+        "impl Nope { fn f(self) {} }",
+        "`impl` for unknown struct `Nope`",
+    );
+}
