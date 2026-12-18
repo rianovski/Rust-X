@@ -21,6 +21,13 @@ jobs:
         run: |
           ! cargo run -q -p rxc -- check examples/ownership/errors.rx
           ! cargo run -q -p rxc -- check examples/types/errors.rx
+      - name: Compile and run with the LLVM backend
+        run: |
+          clang --version | head -1
+          test "$(cargo run -q -p rxc -- run examples/hello.rx)" = "total: 15"
+          cargo run -q -p rxc -- run examples/codegen/demo.rx | tee out.txt
+          grep -qx "pos = (12, -8), energy = 6" out.txt
+          grep -qx "fib(50) = 12586269025" out.txt
   formal:
     runs-on: ubuntu-latest
     steps:

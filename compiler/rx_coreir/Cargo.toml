@@ -1,0 +1,10 @@
+[package]
+name = "rx_coreir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rx_lexer = { path = "../rx_lexer" }
+rx_syntax = { path = "../rx_syntax" }
+rx_types = { path = "../rx_types" }

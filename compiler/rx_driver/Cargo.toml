@@ -14,3 +14,5 @@ rx_syntax = { path = "../rx_syntax" }
 rx_lower = { path = "../rx_lower" }
 rx_ownership = { path = "../rx_ownership" }
 rx_types = { path = "../rx_types" }
+rx_coreir = { path = "../rx_coreir" }
+rx_codegen_llvm = { path = "../rx_codegen_llvm" }

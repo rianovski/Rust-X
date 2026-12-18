@@ -3,6 +3,24 @@
 version = 4
 
 [[package]]
+name = "rx_codegen_llvm"
+version = "0.0.1"
+dependencies = [
+ "rx_coreir",
+ "rx_syntax",
+ "rx_types",
+]
+
+[[package]]
+name = "rx_coreir"
+version = "0.0.1"
+dependencies = [
+ "rx_lexer",
+ "rx_syntax",
+ "rx_types",
+]
+
+[[package]]
 name = "rx_lexer"
 version = "0.0.1"
 
@@ -39,6 +57,8 @@ dependencies = [
 name = "rxc"
 version = "0.0.1"
 dependencies = [
+ "rx_codegen_llvm",
+ "rx_coreir",
  "rx_lexer",
  "rx_lower",
  "rx_ownership",
