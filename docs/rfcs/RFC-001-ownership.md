@@ -1,6 +1,6 @@
 # RFC-001: Rust-X Ownership Model (Inferred Ownership System)
 
-- Status: **Draft**
+- Status: **Accepted (v0.1)**, keputusan 2026-12-18
 - Penulis: Rian, Claude
 - Tanggal: 2026-12-17
 - Blueprint: bagian 2.1, 4.2, 4.3
@@ -122,7 +122,7 @@ pub fn key_of(m: Map, k: str) -> read Value from m { ... }
 
 Alasan: signature publik tidak boleh berubah diam-diam karena body diubah (prinsip "inference tidak mengubah semantik").
 
-Struct yang menyimpan referensi mendeklarasikan region-nya: `struct Parser[r] { src: read str in r }`. Ini satu-satunya tempat region bernama wajib muncul di kode sehari-hari.
+Struct yang menyimpan referensi mendeklarasikan region-nya: `struct Parser[region r] { src: read str in r }`. Ini satu-satunya tempat region bernama wajib muncul di kode sehari-hari.
 
 ### 4.5 Partial borrow
 
@@ -314,9 +314,9 @@ Loops dengan borrow yang dibawa antar iterasi, closures yang meng-capture sebagi
 - **Mutable value semantics murni (gaya Hylo)**: sangat sederhana, tetapi membatasi referensi yang disimpan di struct. Ide `inout`/`let` dari Hylo dipakai sebagai inspirasi mode parameter.
 - **Inference mode lintas crate tanpa batas**: ditolak karena perubahan body bisa mengubah API publik diam-diam.
 
-## 12. Pertanyaan terbuka
+## 12. Keputusan (sebelumnya pertanyaan terbuka)
 
-1. Apakah penanda mode di call site (`own v`) sebaiknya wajib untuk `own` agar move selalu terlihat saat membaca kode?
-2. Bagaimana mode parameter berinteraksi dengan generics (`fn f[T](x: T)` ketika `T` bisa Copy atau tidak)?
-3. Seberapa banyak permission per-field yang boleh diekspos di API publik?
-4. Syntax final untuk region bernama di struct: `struct Parser[r]` atau bentuk lain?
+1. **Penanda `own v` di call site: opsional.** Tujuan IOS adalah mengurangi noise, jadi move tidak wajib ditulis. Supaya move tetap terlihat: LSP menampilkan *inlay hint* `own` pada setiap argumen yang di-move, dan lint `explicit_moves` (mati secara default) bisa dinyalakan per proyek untuk mewajibkannya. Penanda yang ditulis tetap diverifikasi compiler.
+2. **Mode parameter pada generics: diinfer dari body tanpa melihat apakah `T` Copy.** Jika body butuh `own x` dan saat instansiasi `T: Copy`, maka "move" menjadi copy dan nilai asal tetap bisa dipakai. Mode di interface tetap satu dan tidak tergantung tipe konkret, sehingga perilaku API bisa diprediksi.
+3. **Permission per-field di API publik: hanya untuk field `pub`.** Untuk field privat, permission digabung menjadi permission atas seluruh nilai (seperti 4.5). Ini mencegah detail implementasi privat bocor ke API.
+4. **Region bernama di struct: `struct Parser[region r]`.** Region memakai kurung yang sama dengan generic, dengan keyword `region` agar tidak tertukar dengan parameter tipe (`struct Cache[region r, K, V]`). Region bernama hanya wajib di struct yang menyimpan referensi.

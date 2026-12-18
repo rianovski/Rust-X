@@ -263,8 +263,16 @@ Benchmark khusus **Artemis Insight**: 1 juta, 10 juta, dan 100 juta telemetry ev
 ## 9. Pertanyaan terbuka
 
 - Contoh kode di design doc asli hilang saat disalin (blok "Rust:" / "Rust-X:" kosong). Syntax konkret untuk ownership, region, `task group`, actor, `throws`, dan capability akan ditulis di RFC.
-- Syntax yang sudah dipakai parser hari 1 (`let`/`var`, generic `Vec[T]`, tanpa semicolon, `.rx`) perlu dikonfirmasi atau diganti.
 - Lisensi: MIT OR Apache-2.0 (sementara di `Cargo.toml`).
+
+### Keputusan syntax dasar (2026-12-18)
+
+- Ekstensi file: `.rx`.
+- Binding: `let` (immutable) dan `var` (mutable), pengganti `let mut`.
+- Generic dan region memakai kurung siku: `Vec[T]`, `struct Parser[region r]`; tidak ada turbofish.
+- Statement diakhiri newline; `;` opsional untuk beberapa statement di satu baris. Operator di akhir baris melanjutkan ekspresi.
+- Referensi ditulis sebagai permission: `read T`, `write T` (bukan `&T`/`&mut T`).
+- Keputusan ownership lainnya ada di RFC-001 bagian 12.
 
 ## 10. Referensi
 
