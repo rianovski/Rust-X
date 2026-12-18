@@ -1,0 +1,36 @@
+// Dikompilasi ke executable native lewat LLVM: `rxc run examples/codegen/demo.rx`
+struct Vec2 { x: i64, y: i64 }
+
+struct Body { pos: Vec2, energy: i64 }
+
+// `b` hanya diubah, jadi compiler menyimpulkan mode `write`
+fn step(b: Body, dx: i64, dy: i64) {
+    b.pos.x += dx
+    b.pos.y += dy
+    b.energy -= 1
+}
+
+fn fib(n: i64) -> i64 {
+    var a: i64 = 0
+    var b: i64 = 1
+    var i: i64 = 0
+    while i < n {
+        let t = a + b
+        a = b
+        b = t
+        i += 1
+    }
+    return a
+}
+
+fn main() {
+    var body = Body { pos: Vec2 { x: 0, y: 0 }, energy: 10 }
+    var i = 0
+    while i < 4 {
+        step(body, 3, -2)
+        i += 1
+    }
+    println("pos = ({body.pos.x}, {body.pos.y}), energy = {body.energy}")
+    let f = fib(50)
+    println("fib(50) = {f}")
+}

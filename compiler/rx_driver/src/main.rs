@@ -1,14 +1,18 @@
 //! `rxc`: the Rust-X compiler driver.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: rxc <command> <file.rx>
+const USAGE: &str = "usage: rxc <command> <file.rx> [-o <output>] [--release]
 
 commands:
-  lex     print tokens
-  parse   print the syntax tree and diagnostics
-  check   report syntax, type and ownership errors
-  modes   print the inferred parameter modes (read / write / own)";
+  lex        print tokens
+  parse      print the syntax tree and diagnostics
+  check      report syntax, type and ownership errors
+  modes      print the inferred parameter modes (read / write / own)
+  emit-llvm  print LLVM IR for the program
+  build      compile to a native executable (needs clang)
+  run        build, then run the executable";
 
 fn line_col(src: &str, offset: usize) -> (usize, usize) {
     let before = &src[..offset.min(src.len())];
@@ -30,10 +34,68 @@ fn mode_word(m: rx_ownership::Mode) -> &'static str {
     }
 }
 
+fn build_and_maybe_run(
+    run: bool,
+    path: &str,
+    output: Option<String>,
+    release: bool,
+    ll: &str,
+) -> ExitCode {
+    let out = PathBuf::from(output.unwrap_or_else(|| {
+        let stem = Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("a.out")
+            .to_string();
+        if run {
+            std::env::temp_dir()
+                .join(format!("rxc-{}-{stem}", std::process::id()))
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            stem
+        }
+    }));
+    let opt = if release { "-O2" } else { "-O0" };
+    if let Err(e) = rx_codegen_llvm::build_executable(ll, &out, opt) {
+        eprintln!("error: {e}");
+        return ExitCode::FAILURE;
+    }
+    if !run {
+        return ExitCode::SUCCESS;
+    }
+    let status = std::process::Command::new(&out).status();
+    let _ = std::fs::remove_file(&out);
+    match status {
+        Ok(s) => ExitCode::from(s.code().unwrap_or(1).clamp(0, 255) as u8),
+        Err(e) => {
+            eprintln!("error: cannot run {}: {e}", out.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (cmd, path) = match args.as_slice() {
-        [cmd, path] => (cmd.as_str(), path.as_str()),
+    let mut positional = Vec::new();
+    let mut output: Option<String> = None;
+    let mut release = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" => match it.next() {
+                Some(o) => output = Some(o.clone()),
+                None => {
+                    eprintln!("error: `-o` needs a file name");
+                    return ExitCode::from(2);
+                }
+            },
+            "--release" => release = true,
+            _ => positional.push(a.as_str()),
+        }
+    }
+    let (cmd, path) = match positional.as_slice() {
+        [cmd, path] => (*cmd, *path),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -56,7 +118,7 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "parse" | "check" | "modes" => {
+        "parse" | "check" | "modes" | "emit-llvm" | "build" | "run" => {
             let p = rx_syntax::parse(&src);
             if cmd == "parse" {
                 print!("{}", p.debug_tree());
@@ -90,11 +152,28 @@ fn main() -> ExitCode {
                 let (l, c) = line_col(&src, d.offset);
                 eprintln!("{path}:{l}:{c}: ownership error: {}", d.message);
             }
-            if checked.diagnostics.is_empty() && typed.diagnostics.is_empty() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
+            if !(checked.diagnostics.is_empty() && typed.diagnostics.is_empty()) {
+                return ExitCode::FAILURE;
             }
+            if matches!(cmd, "check" | "modes") {
+                return ExitCode::SUCCESS;
+            }
+            let module = match rx_coreir::lower(&p, &typed) {
+                Ok(m) => m,
+                Err(diags) => {
+                    for d in &diags {
+                        let (l, c) = line_col(&src, d.offset);
+                        eprintln!("{path}:{l}:{c}: error: {}", d.message);
+                    }
+                    return ExitCode::FAILURE;
+                }
+            };
+            let ll = rx_codegen_llvm::emit(&module);
+            if cmd == "emit-llvm" {
+                print!("{ll}");
+                return ExitCode::SUCCESS;
+            }
+            build_and_maybe_run(cmd == "run", path, output, release, &ll)
         }
         _ => {
             eprintln!("unknown command `{cmd}`\n\n{USAGE}");

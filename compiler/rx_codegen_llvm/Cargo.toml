@@ -1,0 +1,12 @@
+[package]
+name = "rx_codegen_llvm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rx_coreir = { path = "../rx_coreir" }
+
+[dev-dependencies]
+rx_syntax = { path = "../rx_syntax" }
+rx_types = { path = "../rx_types" }
