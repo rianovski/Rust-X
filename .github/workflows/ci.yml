@@ -16,8 +16,11 @@ jobs:
       - run: cargo test --all
       - run: cargo run -q -p rxc -- check examples/hello.rx
       - run: cargo run -q -p rxc -- check examples/ownership/ok.rx
+      - run: cargo run -q -p rxc -- check examples/types/ok.rx
       - name: errors.rx must be rejected
-        run: "! cargo run -q -p rxc -- check examples/ownership/errors.rx"
+        run: |
+          ! cargo run -q -p rxc -- check examples/ownership/errors.rx
+          ! cargo run -q -p rxc -- check examples/types/errors.rx
   formal:
     runs-on: ubuntu-latest
     steps:

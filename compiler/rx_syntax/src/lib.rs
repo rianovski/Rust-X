@@ -37,6 +37,9 @@ pub enum NodeKind {
     ParenExpr,
     /// `read e`, `write e`, `own e`: explicit borrow / move marker.
     PermExpr,
+    /// `Point { x: 1, y }`
+    StructLit,
+    StructLitField,
     Error,
 }
 
@@ -116,6 +119,7 @@ pub fn parse(src: &str) -> Parse {
         stack: vec![],
         errors: vec![],
         nl_sensitive: vec![true],
+        no_struct: false,
     };
     p.start(NodeKind::SourceFile);
     p.source_file();
@@ -136,6 +140,9 @@ struct Parser {
     /// Whether newlines end statements in the current context.
     /// Inside `()` and `[]` they are treated as trivia.
     nl_sensitive: Vec<bool>,
+    /// Struct literals are not allowed directly in `if`/`while` conditions,
+    /// where `{` starts the body.
+    no_struct: bool,
 }
 
 impl Parser {
@@ -586,13 +593,20 @@ impl Parser {
                 self.finish();
             }
             Some(T::Ident) => {
+                let cp = self.checkpoint();
                 self.start(NodeKind::NameRef);
+                let t = self.tokens[self.pos];
+                let upper = self.src[t.start..t.end].starts_with(|c: char| c.is_ascii_uppercase());
                 self.bump();
                 while self.at(T::ColonColon) {
                     self.bump();
                     self.expect(T::Ident);
                 }
                 self.finish();
+                if upper && !self.no_struct && self.at(T::LBrace) {
+                    self.struct_lit_fields();
+                    self.wrap_last(NodeKind::StructLit, cp);
+                }
             }
             Some(T::Minus | T::Bang | T::Amp | T::Star) => {
                 self.start(NodeKind::PrefixExpr);
@@ -647,7 +661,29 @@ impl Parser {
             self.error_here("expected a condition");
             return;
         }
+        let old = std::mem::replace(&mut self.no_struct, true);
         self.expr();
+        self.no_struct = old;
+    }
+
+    fn struct_lit_fields(&mut self) {
+        self.with_nl(false, |p| {
+            let old = std::mem::replace(&mut p.no_struct, false);
+            p.bump(); // {
+            while !p.at(T::RBrace) && !p.at_eof() {
+                p.start(NodeKind::StructLitField);
+                p.expect(T::Ident);
+                if p.eat(T::Colon) {
+                    p.expr();
+                }
+                p.finish();
+                if !p.eat(T::Comma) {
+                    break;
+                }
+            }
+            p.expect(T::RBrace);
+            p.no_struct = old;
+        });
     }
 }
 
@@ -721,6 +757,18 @@ fn main() {
         assert_eq!(t.matches("RefType").count(), 2, "{t}");
         // `read(1)` is an ordinary call
         assert!(t.contains("CallExpr"), "{t}");
+    }
+
+    #[test]
+    fn struct_literals() {
+        let src = "fn f() {\n  let p = Point { x: 1, y }\n  if p == Point { x: 1, y: 2 } { g() }\n  while ok { h() }\n}";
+        let p = parse(src);
+        let t = p.debug_tree();
+        // the literal in the `if` condition is not allowed (the `{` starts the body)
+        assert_eq!(t.matches("StructLit\n").count(), 1, "{t}");
+        assert_eq!(t.matches("StructLitField").count(), 2, "{t}");
+        let p = parse("fn f() {\n  let p = Point { x: 1, y: 2 }\n  while ok { h() }\n}");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
     }
 
     #[test]

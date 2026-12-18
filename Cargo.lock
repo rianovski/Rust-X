@@ -13,6 +13,7 @@ dependencies = [
  "rx_lexer",
  "rx_ownership",
  "rx_syntax",
+ "rx_types",
 ]
 
 [[package]]
@@ -27,6 +28,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rx_types"
+version = "0.0.1"
+dependencies = [
+ "rx_lexer",
+ "rx_syntax",
+]
+
+[[package]]
 name = "rxc"
 version = "0.0.1"
 dependencies = [
@@ -34,4 +43,5 @@ dependencies = [
  "rx_lower",
  "rx_ownership",
  "rx_syntax",
+ "rx_types",
 ]

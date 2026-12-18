@@ -28,3 +28,11 @@ fn maybe_moved() {
     }
     println(v)
 }
+
+fn make() -> Vec[i32] {
+    return Vec::new()
+}
+
+fn ready() -> bool {
+    return true
+}

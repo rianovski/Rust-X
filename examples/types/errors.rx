@@ -1,0 +1,15 @@
+// Program dengan error tipe; setiap baris bertanda `<-` salah.
+struct Point { x: i32, y: i32 }
+
+fn add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+fn main() {
+    let flag: bool = 1                // <- integer ke bool
+    let p = Point { x: 1 }            // <- field y hilang
+    let z = p.z                       // <- field z tidak ada
+    let s = add(1, true)              // <- argumen kedua bukan i32
+    if 3 { println(s) }               // <- kondisi bukan bool
+    let q = undefined_name            // <- nama tidak dikenal
+}

@@ -7,7 +7,7 @@ const USAGE: &str = "usage: rxc <command> <file.rx>
 commands:
   lex     print tokens
   parse   print the syntax tree and diagnostics
-  check   report syntax and ownership errors
+  check   report syntax, type and ownership errors
   modes   print the inferred parameter modes (read / write / own)";
 
 fn line_col(src: &str, offset: usize) -> (usize, usize) {
@@ -71,7 +71,12 @@ fn main() -> ExitCode {
             if cmd == "parse" {
                 return ExitCode::SUCCESS;
             }
-            let checked = rx_lower::check(&p);
+            let typed = rx_types::check(&p);
+            for d in &typed.diagnostics {
+                let (l, c) = line_col(&src, d.offset);
+                eprintln!("{path}:{l}:{c}: type error: {}", d.message);
+            }
+            let checked = rx_lower::check_typed(&p, &typed);
             if cmd == "modes" {
                 for (name, params) in &checked.signatures {
                     let ps: Vec<String> = params
@@ -83,9 +88,9 @@ fn main() -> ExitCode {
             }
             for d in &checked.diagnostics {
                 let (l, c) = line_col(&src, d.offset);
-                eprintln!("{path}:{l}:{c}: error: {}", d.message);
+                eprintln!("{path}:{l}:{c}: ownership error: {}", d.message);
             }
-            if checked.diagnostics.is_empty() {
+            if checked.diagnostics.is_empty() && typed.diagnostics.is_empty() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
