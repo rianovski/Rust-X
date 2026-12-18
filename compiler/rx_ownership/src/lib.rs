@@ -138,6 +138,8 @@ pub struct OwnershipError {
     pub block: BlockId,
     pub stmt: usize,
     pub kind: ErrorKind,
+    /// The place the error is about, when there is one.
+    pub place: Option<Place>,
     pub message: String,
 }
 
@@ -165,6 +167,7 @@ pub fn analyze(program: &Program) -> Analysis {
                         block: 0,
                         stmt: 0,
                         kind: ErrorKind::ExplicitModeTooWeak,
+                        place: Some(Place::local(f.params[pi].0)),
                         message: format!(
                             "parameter {pi} is declared {m:?} but the body needs {needed:?}"
                         ),
@@ -398,12 +401,13 @@ fn conflicts(access: Access, loan: BorrowKind) -> bool {
 
 fn check_function(modes: &[Vec<Mode>], f: &Function) -> Vec<OwnershipError> {
     let mut errors = Vec::new();
-    let mut err = |bi: usize, si: usize, kind: ErrorKind, message: String| {
+    let mut err = |bi: usize, si: usize, kind: ErrorKind, place: &Place, message: String| {
         let e = OwnershipError {
             function: f.name.clone(),
             block: bi,
             stmt: si,
             kind,
+            place: Some(place.clone()),
             message,
         };
         if !errors.contains(&e) {
@@ -520,7 +524,7 @@ fn check_function(modes: &[Vec<Mode>], f: &Function) -> Vec<OwnershipError> {
                                 MoveState::Moved => (ErrorKind::UseOfMoved, "has been moved"),
                                 MoveState::Maybe => (ErrorKind::MaybeMoved, "may have been moved"),
                             };
-                            err(bi, si, kind, format!("use of {p}: {q} {word}"));
+                            err(bi, si, kind, &p, format!("use of {p}: {q} {word}"));
                         }
                     }
                 }
@@ -535,6 +539,7 @@ fn check_function(modes: &[Vec<Mode>], f: &Function) -> Vec<OwnershipError> {
                             bi,
                             si,
                             ErrorKind::ConflictingBorrow,
+                            &p,
                             format!(
                                 "{a:?} of {p} while it is borrowed ({:?} loan at bb{}[{}])",
                                 loan.kind, loan.at.0, loan.at.1
@@ -551,6 +556,7 @@ fn check_function(modes: &[Vec<Mode>], f: &Function) -> Vec<OwnershipError> {
                             bi,
                             si,
                             ErrorKind::DroppedWhileBorrowed,
+                            &Place::local(*local),
                             format!("_{local} goes out of scope while still borrowed"),
                         );
                     }
@@ -565,6 +571,7 @@ fn check_function(modes: &[Vec<Mode>], f: &Function) -> Vec<OwnershipError> {
                         bi,
                         b.stmts.len(),
                         ErrorKind::ReturnsLocalReference,
+                        &loans[l].place,
                         format!("returns a reference to local {}", loans[l].place),
                     );
                 }

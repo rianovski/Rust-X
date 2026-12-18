@@ -11,3 +11,5 @@ path = "src/main.rs"
 [dependencies]
 rx_lexer = { path = "../rx_lexer" }
 rx_syntax = { path = "../rx_syntax" }
+rx_lower = { path = "../rx_lower" }
+rx_ownership = { path = "../rx_ownership" }

@@ -15,6 +15,9 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
       - run: cargo run -q -p rxc -- check examples/hello.rx
+      - run: cargo run -q -p rxc -- check examples/ownership/ok.rx
+      - name: errors.rx must be rejected
+        run: "! cargo run -q -p rxc -- check examples/ownership/errors.rx"
   formal:
     runs-on: ubuntu-latest
     steps:
