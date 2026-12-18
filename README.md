@@ -1,6 +1,6 @@
 # Rust-X
 
-Proyek Rust.
+Fork Rust dengan redesign radikal. Lihat [docs/BLUEPRINT.md](docs/BLUEPRINT.md) untuk blueprint teknis, arsitektur compiler, roadmap, dan strategi implementasi.
 
 ## Menjalankan
 
