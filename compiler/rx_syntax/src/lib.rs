@@ -12,6 +12,8 @@ pub enum NodeKind {
     SourceFile,
     FnItem,
     StructItem,
+    /// `impl Point { fn len(self) -> i64 { ... } }`
+    ImplItem,
     ParamList,
     Param,
     FieldList,
@@ -108,6 +110,74 @@ impl Parse {
         go(&self.root, &self.src, 0, &mut s);
         s
     }
+}
+
+/// A function declaration: a free `fn`, or a method inside `impl Owner`.
+pub struct FnDecl<'a> {
+    pub node: &'a Node,
+    /// The `impl` type for methods.
+    pub owner: Option<String>,
+    /// `name` for free functions, `Owner::name` for methods.
+    pub name: String,
+}
+
+impl Parse {
+    /// All functions in source order, methods included.
+    pub fn fn_decls(&self) -> Vec<FnDecl<'_>> {
+        fn ident<'a>(n: &Node, src: &'a str) -> Option<&'a str> {
+            n.children.iter().find_map(|c| match c {
+                Element::Token(t) if t.kind == T::Ident => Some(t.text(src)),
+                _ => None,
+            })
+        }
+        let mut out = vec![];
+        for c in &self.root.children {
+            let Element::Node(n) = c else { continue };
+            match n.kind {
+                NodeKind::FnItem => {
+                    if let Some(name) = ident(n, &self.src) {
+                        out.push(FnDecl {
+                            node: n,
+                            owner: None,
+                            name: name.to_string(),
+                        });
+                    }
+                }
+                NodeKind::ImplItem => {
+                    let Some(owner) = ident(n, &self.src) else {
+                        continue;
+                    };
+                    for c in &n.children {
+                        let Element::Node(f) = c else { continue };
+                        if f.kind != NodeKind::FnItem {
+                            continue;
+                        }
+                        if let Some(name) = ident(f, &self.src) {
+                            out.push(FnDecl {
+                                node: f,
+                                owner: Some(owner.to_string()),
+                                name: format!("{owner}::{name}"),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// True for the `self` parameter of a method (written without a type).
+pub fn is_self_param(p: &Node, src: &str) -> bool {
+    p.kind == NodeKind::Param
+        && p.children
+            .iter()
+            .any(|c| matches!(c, Element::Token(t) if t.kind == T::Ident && t.text(src) == "self"))
+        && !p
+            .children
+            .iter()
+            .any(|c| matches!(c, Element::Token(t) if t.kind == T::Colon))
 }
 
 pub fn parse(src: &str) -> Parse {
@@ -337,7 +407,8 @@ impl Parser {
         match self.current() {
             Some(T::Fn) => self.fn_item(has_pub.then_some(pub_cp)),
             Some(T::Struct) => self.struct_item(has_pub.then_some(pub_cp)),
-            _ => self.error_bump("expected an item (`fn` or `struct`)"),
+            Some(T::Impl) if !has_pub => self.impl_item(),
+            _ => self.error_bump("expected an item (`fn`, `struct` or `impl`)"),
         }
     }
 
@@ -365,9 +436,13 @@ impl Parser {
                     if p.at_perm_word() {
                         p.bump(); // explicit mode
                     }
+                    let is_self = p.at_self();
                     p.expect(T::Ident);
-                    p.expect(T::Colon);
-                    p.ty();
+                    // `self` takes the type of the enclosing `impl`
+                    if !(is_self && !p.at(T::Colon)) {
+                        p.expect(T::Colon);
+                        p.ty();
+                    }
                     p.finish();
                     if !p.eat(T::Comma) {
                         break;
@@ -385,6 +460,37 @@ impl Parser {
         }
         self.block();
         self.finish();
+    }
+
+    fn impl_item(&mut self) {
+        self.start(NodeKind::ImplItem);
+        self.bump(); // impl
+        self.expect(T::Ident);
+        if self.expect(T::LBrace) {
+            loop {
+                self.skip_newlines();
+                if self.at(T::RBrace) || self.at_eof() {
+                    break;
+                }
+                let pub_cp = self.checkpoint();
+                let has_pub = self.eat(T::Pub);
+                if self.at(T::Fn) {
+                    self.fn_item(has_pub.then_some(pub_cp));
+                } else {
+                    self.error_bump("expected `fn` inside `impl`");
+                }
+            }
+            self.expect(T::RBrace);
+        }
+        self.finish();
+    }
+
+    fn at_self(&mut self) -> bool {
+        if !self.at(T::Ident) {
+            return false;
+        }
+        let t = self.tokens[self.pos];
+        &self.src[t.start..t.end] == "self"
     }
 
     fn struct_item(&mut self, pub_cp: Option<usize>) {
@@ -769,6 +875,16 @@ fn main() {
         assert_eq!(t.matches("StructLitField").count(), 2, "{t}");
         let p = parse("fn f() {\n  let p = Point { x: 1, y: 2 }\n  while ok { h() }\n}");
         assert!(p.errors.is_empty(), "{:?}", p.errors);
+    }
+
+    #[test]
+    fn impl_blocks_and_self_params() {
+        let src = "struct P { x: i64 }\nimpl P {\n    fn new(x: i64) -> P { return P { x } }\n    pub fn get(self) -> i64 { return self.x }\n    fn bump(write self, by: i64) { self.x += by }\n}\nfn main() { var p = P::new(1)\n p.bump(2) }";
+        let p = parse(src);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert_eq!(p.text(), src);
+        let names: Vec<String> = p.fn_decls().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["P::new", "P::get", "P::bump", "main"]);
     }
 
     #[test]

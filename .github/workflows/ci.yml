@@ -28,6 +28,7 @@ jobs:
           cargo run -q -p rxc -- run examples/codegen/demo.rx | tee out.txt
           grep -qx "pos = (12, -8), energy = 6" out.txt
           grep -qx "fib(50) = 12586269025" out.txt
+          test "$(cargo run -q -p rxc -- run examples/codegen/methods.rx)" = "a = 30, b = 75, ok1 = true, ok2 = false"
   formal:
     runs-on: ubuntu-latest
     steps:

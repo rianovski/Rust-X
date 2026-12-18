@@ -143,3 +143,11 @@ fn unsupported_features_are_reported() {
         "{err:?}"
     );
 }
+
+#[test]
+fn methods_example_runs() {
+    let src = include_str!("../../../examples/codegen/methods.rx");
+    if let Some(out) = compile_and_run("methods", src) {
+        assert_eq!(out, "a = 30, b = 75, ok1 = true, ok2 = false\n");
+    }
+}

@@ -1,0 +1,36 @@
+// Method dan `impl`: tidak ada `&self` / `&mut self`.
+// Compiler menyimpulkan mode `self` dari isi method.
+struct Account { id: i64, balance: i64 }
+
+impl Account {
+    fn open(id: i64, initial: i64) -> Account {
+        return Account { id, balance: initial }
+    }
+
+    // hanya membaca self  → read
+    fn can_pay(self, amount: i64) -> bool {
+        return self.balance >= amount
+    }
+
+    // mengubah self → write
+    fn deposit(self, amount: i64) {
+        self.balance += amount
+    }
+
+    fn pay(self, to: Account, amount: i64) -> bool {
+        if self.can_pay(amount) {
+            self.balance -= amount
+            to.deposit(amount)
+            return true
+        }
+        return false
+    }
+}
+
+fn main() {
+    var a = Account::open(1, 100)
+    var b = Account::open(2, 5)
+    let ok1 = a.pay(b, 70)
+    let ok2 = a.pay(b, 70)
+    println("a = {a.balance}, b = {b.balance}, ok1 = {ok1}, ok2 = {ok2}")
+}
